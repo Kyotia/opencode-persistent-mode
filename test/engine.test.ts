@@ -1,3 +1,6 @@
+// Persistent Mode: https://github.com/Kyotia/opencode-persistent-mode
+// License: Persistent Mode Plugin License (No Sale), see LICENSE.
+
 import { describe, expect, it } from "vitest"
 import { DIR, FakeClock, FakeRuntime, MemoryStorage, SESSION, goUsage, makeHarness, makeUsage, meter, start } from "./harness.ts"
 import type { Harness } from "./harness.ts"

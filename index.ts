@@ -1,3 +1,6 @@
+// Persistent Mode: https://github.com/Kyotia/opencode-persistent-mode
+// License: Persistent Mode Plugin License (No Sale), see LICENSE.
+
 import { Plugin } from "@opencode/plugin"
 import { PersistentEngine } from "./src/engine.ts"
 import type { RuntimeLike, StorageLike } from "./src/engine.ts"

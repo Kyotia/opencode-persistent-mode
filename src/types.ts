@@ -1,3 +1,6 @@
+// Persistent Mode: https://github.com/Kyotia/opencode-persistent-mode
+// License: Persistent Mode Plugin License (No Sale), see LICENSE.
+
 export type Phase = "armed" | "running" | "resting" | "waiting_user" | "paused" | "completed" | "blocked"
 export type ViewPhase = Phase | "off"
 export type TaskStatus = "todo" | "doing" | "done"

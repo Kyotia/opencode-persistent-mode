@@ -1,4 +1,7 @@
-﻿import { PersistentEngine } from "../src/engine.ts"
+// Persistent Mode: https://github.com/Kyotia/opencode-persistent-mode
+// License: Persistent Mode Plugin License (No Sale), see LICENSE.
+
+import { PersistentEngine } from "../src/engine.ts"
 import type { EngineDeps, RuntimeLike, StorageLike } from "../src/engine.ts"
 import type { ChangedEvent, ConsoleBudget, GoMeter, GoUsageSnapshot, Limits, StateView } from "../src/types.ts"
 

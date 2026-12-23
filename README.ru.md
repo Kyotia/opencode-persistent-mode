@@ -1,6 +1,6 @@
 # Persistent Mode (∞) для OpenCode Desktop
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: No Sale](https://img.shields.io/badge/License-No--Sale-red.svg)](LICENSE)
 
 [English version](README.md)
 
@@ -164,4 +164,4 @@ npm run check
 
 ## Лицензия
 
-[MIT](LICENSE)
+[Persistent Mode Plugin License (No Sale)](LICENSE) — плагин можно бесплатно использовать, изменять и распространять, но продавать, перепродавать, сдавать в аренду, лицензировать за плату или иначе предлагать плагин (и его изменённые версии) как платный продукт или за пейволлом запрещено. Полные условия — в [LICENSE](LICENSE).

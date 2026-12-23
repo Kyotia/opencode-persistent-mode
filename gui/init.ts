@@ -1,4 +1,6 @@
 // Persistent Mode GUI plugin
+// Repository: https://github.com/Kyotia/opencode-persistent-mode
+// License: Persistent Mode Plugin License (No Sale), see LICENSE.
 import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
 import type {

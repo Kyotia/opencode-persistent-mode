@@ -1,11 +1,13 @@
 #:schema ./node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+# Repository: https://github.com/Kyotia/opencode-persistent-mode
+# License: Persistent Mode Plugin License (No Sale), see LICENSE.
 id = "persistent-mode"
 name = "Persistent Mode"
-version = "0.2.0"
+version = "0.2.1"
 contract = "1.22"
 entry = "gui/init.ts"
 description = "Autonomous goal-driven Persistent mode (∞) for OpenCode Desktop: one-click toggle, Resting, limits and budgets."
 authors = ["drize"]
 homepage = "https://github.com/Kyotia/opencode-persistent-mode"
-license = "MIT"
+license = "SEE LICENSE IN LICENSE"
 capabilities = ["server-rpc"]
