@@ -1,0 +1,48 @@
+{
+  "name": "opencode-persistent-mode",
+  "version": "0.1.0",
+  "description": "Persistent mode (∞) plugin for OpenCode Desktop: an autonomous, goal-driven loop with Resting, limits and budgets.",
+  "type": "module",
+  "license": "MIT",
+  "author": "drize (https://github.com/Kyotia)",
+  "homepage": "https://github.com/Kyotia/opencode-persistent-mode#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Kyotia/opencode-persistent-mode.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Kyotia/opencode-persistent-mode/issues"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "persistent-mode",
+    "autonomous-agent"
+  ],
+  "exports": {
+    ".": "./index.ts",
+    "./rpc": "./rpc.ts",
+    "./gui-experimental": "./plugin.toml"
+  },
+  "files": [
+    "index.ts",
+    "rpc.ts",
+    "plugin.toml",
+    "src/",
+    "gui/"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p gui/tsconfig.json",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "^2.6.7",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
