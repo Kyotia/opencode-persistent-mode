@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Build / test caches
+.vite/
+.vite-temp/
+.vitest-cache/
+coverage/
+
+# Local env and logs
+.env
+.env.*
+*.log
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
