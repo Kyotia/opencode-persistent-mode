@@ -1,109 +1,109 @@
-# Persistent Mode (∞) для OpenCode Desktop
+# Persistent Mode (∞) for OpenCode Desktop
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-[English version](README.en.md)
+[Русская версия](README.ru.md)
 
-Плагин для OpenCode Desktop, который добавляет автономный режим работы к цели: агент сам продолжает шаги после окончания хода, ведёт цель, план и прогресс, умеет уходить в Resting без расхода токенов и останавливается по готовности или лимитам.
+An OpenCode Desktop plugin that adds an autonomous goal-driven loop: the agent keeps taking verified steps after a turn ends, tracks its goal, plan and progress, can rest without spending tokens, and stops when the goal is done or a limit is reached.
 
-Репозиторий: [github.com/Kyotia/opencode-persistent-mode](https://github.com/Kyotia/opencode-persistent-mode) · Автор: [drize (Kyotia)](https://github.com/Kyotia)
+Repository: [github.com/Kyotia/opencode-persistent-mode](https://github.com/Kyotia/opencode-persistent-mode) · Author: [drize (Kyotia)](https://github.com/Kyotia)
 
-## Возможности
+## Features
 
-- Кнопка **∞ Persistent** в панели ввода:
-  - **левый клик** — простой переключатель: выключен → включить для этого чата (кнопка становится фиолетовой), включён → сразу выключить, без карточек и подтверждений;
-  - **правый клик** — панель «Лимиты и остановка»: проценты OpenCode Go (5-часовое окно, неделя, месяц), время сброса и пороги остановки.
-- В правой панели есть переключатель **«Автоподтверждение доступа к другим папкам»**: когда ∞ активен, запросы OpenCode на доступ к папкам вне проекта (`external_directory`) подтверждаются автоматически для этой сессии и её субагентов, чтобы цикл не простаивал на ожидании разрешения. Явные запреты (`deny`) и остальные разрешения (edit/bash/read и т.п.) не меняются. По умолчанию выключено.
-- **Автоопределение лимитов других провайдеров:** плагин читает заголовки HTTP-ответов моделей (`x-ratelimit-*`, `anthropic-ratelimit-*`, unified 5h/7d) и автоматически показывает процентные шкалы «использовано / осталось» для провайдера. Каталог названий охватывает 61 провайдера и план (OpenAI, Anthropic, Google, OpenRouter, DeepSeek, xAI, Mistral, Groq, GitHub Copilot и др.); провайдер появляется в панели после первого ответа, который вернул такие заголовки.
-- Режим действует только в том чате, где включён. Если включить его во время уже идущего ответа, цель берётся из текущего запроса, а в идущий ход подставляется steer-инструкция Persistent mode.
-- Выключение во время ответа не обрывает текущий ход: он дописывается как обычный, а автопродолжений больше не будет. Для остановки самого ответа есть штатная кнопка «стоп» в поле ввода.
-- Агент получает системный промпт `## Persistent mode (active)` (цель, критерии, план, прогресс, бюджет) и инструмент `persistent` (`plan`, `progress`, `rest`, `wait`, `done`, `continue`). После `done` состояние становится `completed` и цикл останавливается.
-- Лимиты проверяются на сервере перед каждым шагом и каждые 30 секунд, поэтому остановка работает, даже если окно приложения закрыто.
+- **∞ Persistent** button in the composer:
+  - **left click** is a plain toggle: off → enable for this chat (the button turns purple), on → turn off immediately, with no goal card or confirmation dialogs;
+  - **right click** opens **Limits & stop**: OpenCode Go percentages (5-hour window, week, month), reset times and stop thresholds.
+- The right-click panel includes an **“Auto-approve access to other folders”** switch: while ∞ is active, OpenCode `external_directory` permission requests are allowed automatically for that session and its subagents so the loop is not blocked waiting for a click. Explicit `deny` rules and all other permissions (edit/bash/read, etc.) are unchanged. Off by default.
+- **Automatic detection for other providers:** the plugin reads model HTTP response headers (`x-ratelimit-*`, `anthropic-ratelimit-*`, unified 5h/7d) and shows used/remaining percentage meters for the provider. The friendly-name catalog covers 61 providers and plans (OpenAI, Anthropic, Google, OpenRouter, DeepSeek, xAI, Mistral, Groq, GitHub Copilot and more); a provider appears in the panel after its first response carrying such headers.
+- Persistent mode applies only to the chat where it was enabled. Enabling it while a turn is already running adopts the current prompt as the goal and steers the Persistent mode instruction into the in-flight turn.
+- Turning the mode off does not interrupt the current reply: it finishes as a normal turn and no auto-continuation runs. Use the composer's stop button to abort the reply itself.
+- The model receives a `## Persistent mode (active)` system prompt (goal, criteria, plan, progress, budget) and the `persistent` tool (`plan`, `progress`, `rest`, `wait`, `done`, `continue`). Calling `done` moves the state to `completed` and stops the loop.
+- Limits are enforced on the server before every step and by a 30-second monitor, so stopping works even when the desktop window is closed.
 
-## Совместимость
+## Compatibility
 
-- Проверено на **OpenCode Desktop 2.6.7**, контракт плагина **1.22**, GUI API `gui-experimental` + capability `server-rpc`.
-- Плагин использует экспериментальные API плагинов OpenCode, которые могут меняться между версиями. Обновляйте `@opencode/plugin` и `contract` вместе с OpenCode.
-- Телеметрии нет. Проценты OpenCode Go и бюджеты Console запрашиваются только у официальных эндпоинтов OpenCode с credential активной интеграции OpenCode; токены не сохраняются плагином.
+- Tested with **OpenCode Desktop 2.6.7**, plugin contract **1.22**, `gui-experimental` GUI API and the `server-rpc` capability.
+- The plugin relies on experimental OpenCode plugin APIs, which may change between releases. Keep `@opencode/plugin` and `contract` in sync with OpenCode.
+- No telemetry. OpenCode Go and Console usage is read only from official OpenCode endpoints using the active OpenCode integration credential; the plugin does not store tokens.
 
-## Установка
+## Installation
 
-### Одной командой (рекомендуется)
+### One command (recommended)
 
-Установите плагин штатной командой OpenCode CLI (входит в OpenCode Desktop):
+Install the plugin with the built-in OpenCode CLI command (bundled with OpenCode Desktop):
 
 ```bash
 opencode plugin add github:Kyotia/opencode-persistent-mode
 ```
 
-Можно закрепить ветку или коммит: `github:Kyotia/opencode-persistent-mode#main`. Команда сама скачает пакет, положит его в кэш OpenCode и добавит в глобальный `opencode.json` — вручную копировать папки не нужно.
+You can pin a branch or commit: `github:Kyotia/opencode-persistent-mode#main`. The command downloads the package, installs it into OpenCode's cache and adds it to the global `opencode.json` — no manual folder copying is needed.
 
-После установки перезапустите OpenCode Desktop (или выполните `opencode reload`). При первом запуске приложение один раз спросит подтверждение доверия для стороннего плагина — нажмите **«Включить»**. Это стандартная проверка безопасности OpenCode, она не требует ручной установки файлов.
+After installation, restart OpenCode Desktop (or run `opencode reload`). On first launch the app asks once to trust the third-party plugin — click **Enable**. This is OpenCode's standard security check and needs no manual file installation.
 
-Полезные команды:
+Useful commands:
 
 ```bash
-opencode plugin list                 # проверить, что плагин установлен
-opencode plugin update               # обновить плагин из репозитория
+opencode plugin list                 # verify the plugin is installed
+opencode plugin update               # update the plugin from the repository
 opencode plugin remove github:Kyotia/opencode-persistent-mode
 ```
 
-### Ручная установка (запасной вариант / разработка)
+### Manual installation (fallback / development)
 
-1. Скопируйте папку плагина в `~/.config/opencode/plugins/persistent-mode` (Windows: `%USERPROFILE%\.config\opencode\plugins\persistent-mode`).
-2. В OpenCode Desktop откройте **Настройки → Плагины**, включите **Persistent Mode** и подтвердите **«Включить»** в запросе доверия.
-3. После изменения файлов плагина доверие запрашивается заново, так как оно привязано к SHA-256 файлов.
+1. Copy the plugin folder to `~/.config/opencode/plugins/persistent-mode` (Windows: `%USERPROFILE%\.config\opencode\plugins\persistent-mode`).
+2. In OpenCode Desktop open **Settings → Plugins**, enable **Persistent Mode** and confirm **Enable** in the trust dialog.
+3. Trust is tied to the SHA-256 of the plugin files, so it is requested again after any file change.
 
-Для разработки нужен Node.js 22+:
+Development requires Node.js 22+:
 
 ```bash
 npm ci
 npm run check
 ```
 
-## Использование
+## Usage
 
-- Нажмите **∞ Persistent** (кнопка станет фиолетовой) и отправьте сообщение с целью. Если агент уже работает, текущий запрос сразу станет целью.
-- Если нужно выключить режим — нажмите **∞ Persistent** ещё раз. Кнопка станет обычной, цель и автопродолжение будут убраны.
-- Правый клик по кнопке открывает «Лимиты и остановка»:
-  - процентные шкалы OpenCode Go с временем сброса;
-  - автоматически найденные бюджеты OpenCode Console (если они есть у workspace) — такими же процентными шкалами, без выбора провайдера;
-  - переключатель **«Автоподтверждение доступа к другим папкам»** — автоматически разрешает запросы `external_directory` во время активного ∞ (для этой сессии и субагентов); настройка общая для всех чатов и сохраняется между перезапусками;
-  - блок **«Провайдеры · автоопределение»** — шкалы использованных процентов и «осталось N% · сброс через …» по заголовкам ответов использованных провайдеров;
-  - пресеты порогов `70% / 80% / 85% / 90% / Выкл` и ручной ввод трёх порогов (5ч, неделя, месяц).
+- Click **∞ Persistent** (it turns purple) and send a message describing the goal. If an agent turn is already running, the current request becomes the goal immediately.
+- Click **∞ Persistent** again to turn the mode off. The button returns to normal and the goal and auto-continuation are removed.
+- Right-click the button to open **Limits & stop**:
+  - OpenCode Go percentage meters with reset countdowns;
+  - automatically discovered OpenCode Console budgets (when the workspace has them) shown in the same percentage-only style — no provider picker or manual setup;
+  - **“Auto-approve access to other folders”** switch — automatically allows `external_directory` requests while ∞ is running (for the session and its subagents); the setting is shared across chats and persists across restarts;
+  - **“Providers · auto-detected”** block — used percentage bars with “remaining N% · resets in …” from used providers' response headers;
+  - threshold presets `70% / 80% / 85% / 90% / Off` and a custom three-value prompt (5h, week, month).
 
-## Автоопределение лимитов провайдеров
+## Provider limit auto-detection
 
-Плагин автоматически разбирает заголовки ответов моделей и добавляет провайдера в блок «Провайдеры · автоопределение»:
+The plugin automatically parses model response headers and adds the provider to the “Providers · auto-detected” block:
 
-- **OpenAI-совместимые:** `x-ratelimit-limit-requests`, `x-ratelimit-remaining-requests`, `x-ratelimit-reset-requests`, а также `*-tokens` пары (OpenAI, Groq, Cerebras, Together AI, Fireworks AI, DeepSeek, xAI, Mistral, OpenRouter, SiliconFlow, Novita и другие OpenAI-совместимые API);
-- **Anthropic:** unified-окна подписки `anthropic-ratelimit-unified-5h-utilization` / `...-7d-utilization` с `...-reset`, а при их отсутствии — `anthropic-ratelimit-requests-*` и `...-tokens-*`;
-- **общие:** `x-ratelimit-limit`, `x-ratelimit-remaining`, `x-ratelimit-reset`.
+- **OpenAI-compatible:** `x-ratelimit-limit-requests`, `x-ratelimit-remaining-requests`, `x-ratelimit-reset-requests`, and the matching `*-tokens` pairs (OpenAI, Groq, Cerebras, Together AI, Fireworks AI, DeepSeek, xAI, Mistral, OpenRouter, SiliconFlow, Novita and other OpenAI-compatible APIs);
+- **Anthropic:** subscription unified windows `anthropic-ratelimit-unified-5h-utilization` / `...-7d-utilization` with `...-reset`, falling back to `anthropic-ratelimit-requests-*` and `...-tokens-*`;
+- **generic:** `x-ratelimit-limit`, `x-ratelimit-remaining`, `x-ratelimit-reset`.
 
-Каталог дружественных названий содержит **61 провайдера и план**: OpenAI, Anthropic, Claude Agent, Gemini API key, Google AI Ultra plan, Vertex, GitHub Copilot, OpenRouter, DeepSeek, xAI, Mistral, Groq, Cerebras, Together AI, Fireworks AI, Perplexity, Poe, Requesty, SiliconFlow, Synthetic, Venice AI, Vercel AI Gateway, Z.AI, Zhipu AI, Moonshot AI, Kimi For Coding, Alibaba, MiniMax, Nebius, Novita AI, Nvidia, SambaNova, Baseten, Cloudflare, Cohere, Deep Infra, Friendli, Inception, Morph, Upstage, LiteLLM, DevPass (LLM Gateway) и другие.
+The friendly-name catalog contains **61 providers and plans**: OpenAI, Anthropic, Claude Agent, Gemini API key, Google AI Ultra plan, Vertex, GitHub Copilot, OpenRouter, DeepSeek, xAI, Mistral, Groq, Cerebras, Together AI, Fireworks AI, Perplexity, Poe, Requesty, SiliconFlow, Synthetic, Venice AI, Vercel AI Gateway, Z.AI, Zhipu AI, Moonshot AI, Kimi For Coding, Alibaba, MiniMax, Nebius, Novita AI, Nvidia, SambaNova, Baseten, Cloudflare, Cohere, Deep Infra, Friendli, Inception, Morph, Upstage, LiteLLM, DevPass (LLM Gateway) and more.
 
-Провайдер появляется в панели после первого ответа, содержащего такие заголовки; если API провайдера их не отдаёт, строка не показывается. Эти шкалы **информационные** (лимиты запросов/токенов/окон подписки, а не помесячная оплата); автоматическая остановка по порогам применяется к OpenCode Go и бюджетам Console, а также к локальному бюджету.
+A provider appears in the panel after its first response carrying such headers; if the provider's API does not expose them, no row is shown. These meters are **informational** (request/token/subscription-window limits, not monthly billing); automatic threshold stopping applies to OpenCode Go, Console budgets and the local budget.
 
-## Лимиты по умолчанию
+## Default limits
 
-| Лимит | По умолчанию | Где настраивается |
+| Limit | Default | Configured in |
 | --- | --- | --- |
-| OpenCode Go, 5-часовое окно | 85% | правый клик или `maxRollingPercent` |
-| OpenCode Go, неделя | 90% | правый клик или `maxWeeklyPercent` |
-| OpenCode Go, месяц | 90% | правый клик или `maxMonthlyPercent` |
-| Бюджеты OpenCode Console | 85% | `maxBudgetPercent` в options |
-| Автопродолжения | 40 | `maxSteps` в options |
-| Активные минуты | 240 | `maxMinutes` в options |
-| Расход на цель | $10 | `maxCostUsd` в options |
-| Ошибок подряд | 3 | `maxConsecutiveFailures` |
-| Шагов без прогресса | 6 | `maxStalledSteps` |
-| Автоподтверждение доступа к другим папкам | выкл | правый клик или `autoApproveExternal` |
+| OpenCode Go, 5-hour window | 85% | right-click panel or `maxRollingPercent` |
+| OpenCode Go, weekly | 90% | right-click panel or `maxWeeklyPercent` |
+| OpenCode Go, monthly | 90% | right-click panel or `maxMonthlyPercent` |
+| OpenCode Console budgets | 85% | `maxBudgetPercent` option |
+| Auto-continuations | 40 | `maxSteps` in options |
+| Active minutes | 240 | `maxMinutes` in options |
+| Cost per goal | $10 | `maxCostUsd` in options |
+| Consecutive failures | 3 | `maxConsecutiveFailures` |
+| Stalled steps | 6 | `maxStalledSteps` |
+| Auto-approve access to other folders | off | right-click panel or `autoApproveExternal` |
 
-`0` отключает соответствующий лимит. При достижении порога текущий ход прерывается, состояние становится `blocked` с причиной остановки. После сброса окна лимита поднимите порог (или отключите и снова включите ∞) и отправьте задачу заново.
+`0` disables the corresponding limit. When a threshold is reached the current turn is interrupted and the state becomes `blocked` with a stop reason. After the limit window resets, raise the threshold (or turn the mode off and on again) and send the task again.
 
-## Настройки по умолчанию
+## Defaults via options
 
-Значения по умолчанию можно переопределить в `~/.config/opencode/opencode.json`:
+Override defaults in `~/.config/opencode/opencode.json`:
 
 ```jsonc
 {
@@ -127,34 +127,34 @@ npm run check
 }
 ```
 
-Пороги OpenCode Go, изменённые через правый клик, сохраняются в хранилище плагина и имеют приоритет над настройками по умолчанию. Переключатель автоподтверждения тоже сохраняется в хранилище плагина; `autoApproveExternal: true` в options включает его по умолчанию до первого переключения.
+Go thresholds changed from the right-click panel are stored in the plugin storage and take precedence over options. The auto-approve switch is stored in plugin storage as well; `autoApproveExternal: true` in options enables it by default until the switch is changed.
 
-## Структура
+## Layout
 
 ```text
-index.ts            серверная часть: хуки (включая http.response и permission.evaluate), инструмент persistent, RPC, Go/Console usage, монитор лимитов
-rpc.ts              схема RPC между GUI и сервером
-src/engine.ts       состояние цели, автопродолжение, Resting, проверка бюджетов, снимки лимитов провайдеров
-src/provider-usage.ts каталог 61 провайдера и разбор заголовков rate-limit
-src/prompt.ts       системный промпт и тексты синтетических сообщений
-src/types.ts        типы и значения лимитов по умолчанию
-gui/init.ts         кнопка ∞ Persistent и панель «Лимиты и остановка»
-test/engine.test.ts тесты движка
-test/provider-usage.test.ts тесты разбора rate-limit заголовков и каталога провайдеров
-test/plugin.test.ts smoke-тесты регистрации плагина (хуки, RPC, контекст, steer/disable)
+index.ts            server half: hooks (including http.response and permission.evaluate), persistent tool, RPC, Go/Console usage, limit monitor
+rpc.ts              RPC schema between GUI and server
+src/engine.ts       goal state machine, auto-continuation, Resting, budget checks, provider usage snapshots
+src/provider-usage.ts catalog of 61 providers and rate-limit header parser
+src/prompt.ts       system prompt and synthetic message texts
+src/types.ts        types and default limits
+gui/init.ts         ∞ Persistent toggle and Limits & stop panel
+test/engine.test.ts engine tests
+test/provider-usage.test.ts rate-limit header parsing and provider catalog tests
+test/plugin.test.ts plugin wiring smoke tests (hooks, RPC, context, steer/disable)
 ```
 
-## Проверка
+## Verification
 
 ```bash
 npm ci
 npm run check
 ```
 
-- `npm run typecheck` — проверка типов серверной и GUI частей.
-- `npm test` — 65 тестов: переходы состояний, автопродолжение, Resting, включение во время активного хода, лимиты шагов/времени/стоимости, пороги OpenCode Go, бюджеты Console (общие и по моделям), автоподтверждение доступа к другим папкам (только для активного ∞ и с учётом субагентов), разбор rate-limit заголовков 60+ провайдеров и сохранение снимков, восстановление после перезапуска, ошибки и backoff, а также smoke-тесты подключения плагина.
-- Вручную проверены: переключение ∞, steer-сообщение при включении на ходу, автопродолжение после окончания хода и остановка по порогу Go с переходом в `blocked` без автопродолжения.
+- `npm run typecheck` checks both the server and GUI TypeScript projects.
+- `npm test` runs 65 tests: state transitions, auto-continuation, Resting, enabling during an active turn, step/time/cost limits, OpenCode Go thresholds, Console budgets (global and per-model), external-folder auto-approval (only while ∞ is running, including subagents), rate-limit header parsing for 60+ providers and snapshot persistence, restart recovery, failures and backoff, plus plugin wiring smoke tests.
+- Manually verified: toggling ∞, steering on mid-run enable, auto-continuation after a turn ends, and stopping on a Go threshold with transition to `blocked` without auto-continuation.
 
-## Лицензия
+## License
 
 [MIT](LICENSE)
