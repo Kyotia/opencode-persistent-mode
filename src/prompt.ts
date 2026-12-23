@@ -58,9 +58,23 @@ export function buildSystemPrompt(state: PersistentState, now = Date.now()): str
     "- action `done`: finish the goal. Pass summary and evidence (tests, build output, files checked). Only call it when every completion criterion is met and verified; end your turn with a concise final report.",
     "- action `continue`: clear a previous rest/wait/done request if you decide to keep working now.",
     "- Work with the real workspace and tools. Do not claim success without verification. Do not repeat work that is already done.",
+    "- Writing \"done\" or \"ready\" in chat does not finish the goal: only the `persistent` tool with action `done` does. If you believe the goal is complete, verify it against the criteria and call `done` with evidence.",
     "- Permissions are enforced by OpenCode. If an action needs approval, wait for the user; never try to bypass permissions.",
     "- If you end a turn while the goal is still active, Persistent mode will automatically continue with the next step within the budget.",
   )
+  const reviewRounds = Math.max(0, Math.floor(limits.reviewRounds ?? 0))
+  if (reviewRounds > 0) {
+    const reviewsDone = Math.max(0, Math.floor(state.reviewRoundsDone ?? 0))
+    if (reviewsDone < reviewRounds) {
+      lines.push(
+        `- Completion is gated by ${reviewRounds} self-review round(s): a \`done\` request starts a mandatory self-review step instead of finishing the goal immediately. Re-check every criterion against the real workspace, run the relevant tests/build/checks, look for bugs, edge cases and rough edges, fix what is needed, record it with \`progress\`, and call \`done\` again with concrete evidence. Only that following \`done\` completes the goal.`,
+      )
+    } else {
+      lines.push(
+        "- The mandatory self-review has been performed for this goal. If everything is genuinely complete and verified after any fixes, call `done` with concrete evidence (tests, build, checks, files inspected) to finish the goal.",
+      )
+    }
+  }
 
   if (stalled >= 2) {
     lines.push(
@@ -81,8 +95,32 @@ export function continuationText(state: PersistentState, nextStep: number): stri
     `Continue working toward the goal: ${state.goal}`,
     criteria + current,
     "Review the real workspace and your previous work, take the next concrete step, verify it, and update the `persistent` tool (plan/progress).",
-    "When the goal is complete and verified, call `persistent` with action `done`. If you need to wait, call `rest`; if truly blocked by the user, call `wait`.",
+    "If you think the goal is already complete, do not just write \"done\" in chat: re-check the criteria, run the relevant checks, and call `persistent` with action `done` and evidence. If you need to wait, call `rest`; if truly blocked by the user, call `wait`.",
   ].join(" ")
+}
+
+export function reviewText(
+  state: PersistentState,
+  claim?: { summary?: string; evidence?: string },
+): string {
+  const lines = [
+    "Persistent mode — mandatory self-review before completion.",
+    `Goal: ${state.goal}`,
+    state.doneCriteria
+      ? `Completion criteria: ${state.doneCriteria}`
+      : "Completion criteria were not recorded: derive clear, verifiable criteria from the goal and check each one.",
+  ]
+  if (claim?.summary) lines.push(`Your completion claim: ${claim.summary}`)
+  if (claim?.evidence) lines.push(`Evidence you cited: ${claim.evidence}`)
+  else lines.push("You have not cited concrete verification evidence yet.")
+  lines.push(
+    "Do not accept the claim of being done at face value. Re-check the actual workspace and result against every criterion:",
+    "run the relevant tests, build, typecheck, lint or manual checks yourself and inspect the output; look for bugs, edge cases, regressions, unfinished parts, placeholders, debug leftovers and rough edges, and fix whatever needs fixing to bring the result to a finished state; re-read your previous work and diff instead of trusting your memory.",
+    "If you find anything to fix or improve: fix it, verify again, record it with the `persistent` tool (action `progress`), then call `done` again with concrete evidence.",
+    "If after this review everything is genuinely complete and verified: call `persistent` with action `done` and pass concrete evidence (tests, build, checks, files inspected). Completion is accepted on this next `done`.",
+    "End your turn after calling `done`.",
+  )
+  return lines.join(" ")
 }
 
 export function activationText(state: PersistentState): string {

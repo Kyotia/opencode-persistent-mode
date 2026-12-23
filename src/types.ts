@@ -1,7 +1,7 @@
 export type Phase = "armed" | "running" | "resting" | "waiting_user" | "paused" | "completed" | "blocked"
 export type ViewPhase = Phase | "off"
 export type TaskStatus = "todo" | "doing" | "done"
-export type PendingKind = "done" | "rest" | "wait"
+export type PendingKind = "done" | "review" | "rest" | "wait"
 export type ToolAction = "plan" | "progress" | "rest" | "wait" | "done" | "continue"
 
 export interface Task {
@@ -16,6 +16,8 @@ export interface Limits {
   maxCostUsd: number
   maxConsecutiveFailures: number
   maxStalledSteps: number
+  /** Mandatory self-review rounds after a done request before a goal completes (0 = off). */
+  reviewRounds: number
   /** Stop when the OpenCode Go rolling (5h) allowance reaches this percent (0 = off). */
   maxRollingPercent: number
   /** Stop when the OpenCode Go weekly allowance reaches this percent (0 = off). */
@@ -32,6 +34,7 @@ export const DEFAULT_LIMITS: Limits = {
   maxCostUsd: 10,
   maxConsecutiveFailures: 3,
   maxStalledSteps: 6,
+  reviewRounds: 1,
   maxRollingPercent: 85,
   maxWeeklyPercent: 90,
   maxMonthlyPercent: 90,
@@ -44,6 +47,7 @@ export const LIMIT_KEYS: ReadonlyArray<keyof Limits> = [
   "maxCostUsd",
   "maxConsecutiveFailures",
   "maxStalledSteps",
+  "reviewRounds",
   "maxRollingPercent",
   "maxWeeklyPercent",
   "maxMonthlyPercent",
@@ -165,6 +169,8 @@ export interface PersistentState {
   costStart: number | null
   lastCost: number | null
   consecutiveFailures: number
+  /** Self-review steps already performed for the current completion cycle. */
+  reviewRoundsDone?: number
   lastError?: string
   retryAt?: number
   pending?: PendingDirective

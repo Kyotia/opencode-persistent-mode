@@ -313,6 +313,7 @@ export default plugin.defineWindow((ctx) => {
       maxCostUsd: 10,
       maxConsecutiveFailures: 3,
       maxStalledSteps: 6,
+      reviewRounds: 1,
       maxRollingPercent: 85,
       maxWeeklyPercent: 90,
       maxMonthlyPercent: 90,

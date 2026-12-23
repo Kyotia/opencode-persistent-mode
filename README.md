@@ -18,7 +18,8 @@ Repository: [github.com/Kyotia/opencode-persistent-mode](https://github.com/Kyot
 - **Automatic detection for other providers:** the plugin reads model HTTP response headers (`x-ratelimit-*`, `anthropic-ratelimit-*`, unified 5h/7d) and shows used/remaining percentage meters for the provider. The friendly-name catalog covers 61 providers and plans (OpenAI, Anthropic, Google, OpenRouter, DeepSeek, xAI, Mistral, Groq, GitHub Copilot and more); a provider appears in the panel after its first response carrying such headers.
 - Persistent mode applies only to the chat where it was enabled. Enabling it while a turn is already running adopts the current prompt as the goal and steers the Persistent mode instruction into the in-flight turn.
 - Turning the mode off does not interrupt the current reply: it finishes as a normal turn and no auto-continuation runs. Use the composer's stop button to abort the reply itself.
-- The model receives a `## Persistent mode (active)` system prompt (goal, criteria, plan, progress, budget) and the `persistent` tool (`plan`, `progress`, `rest`, `wait`, `done`, `continue`). Calling `done` moves the state to `completed` and stops the loop.
+- The model receives a `## Persistent mode (active)` system prompt (goal, criteria, plan, progress, budget) and the `persistent` tool (`plan`, `progress`, `rest`, `wait`, `done`, `continue`). A plain-text “done” or “ready” in chat does not finish the mode.
+- **Mandatory self-review before completion:** by default (`reviewRounds: 1`) the first `done` does not end the goal. Persistent mode starts a self-review step where the agent must re-check every completion criterion against the real workspace, run tests/build/checks, look for bugs, edge cases, regressions and rough edges, fix what needs fixing and record it with `progress`. Only the next verified `done` with concrete evidence moves the state to `completed` and stops the loop. If the review finds issues, fixing them and calling `done` again completes the goal. Set `reviewRounds: 0` in options to disable the gate, or a higher number to require several review rounds.
 - Limits are enforced on the server before every step and by a 30-second monitor, so stopping works even when the desktop window is closed.
 
 ## Compatibility
@@ -98,6 +99,7 @@ A provider appears in the panel after its first response carrying such headers; 
 | Cost per goal | $10 | `maxCostUsd` in options |
 | Consecutive failures | 3 | `maxConsecutiveFailures` |
 | Stalled steps | 6 | `maxStalledSteps` |
+| Self-review rounds after `done` | 1 | `reviewRounds` in options (`0` disables) |
 | Auto-approve access to other folders | off | right-click panel or `autoApproveExternal` |
 
 `0` disables the corresponding limit. When a threshold is reached the current turn is interrupted and the state becomes `blocked` with a stop reason. After the limit window resets, raise the threshold (or turn the mode off and on again) and send the task again.
@@ -110,13 +112,14 @@ Override defaults in `~/.config/opencode/opencode.json`:
 {
   "plugins": [
     {
-      "package": "<absolute-path-to-plugin>",
+      "package": "github:Kyotia/opencode-persistent-mode",
       "options": {
         "maxSteps": 40,
         "maxMinutes": 240,
         "maxCostUsd": 10,
         "maxConsecutiveFailures": 3,
         "maxStalledSteps": 6,
+        "reviewRounds": 1,
         "maxRollingPercent": 85,
         "maxWeeklyPercent": 90,
         "maxMonthlyPercent": 90,
@@ -156,7 +159,7 @@ npm run check
 ```
 
 - `npm run typecheck` checks both the server and GUI TypeScript projects.
-- `npm test` runs 70 tests: state transitions, auto-continuation, Resting, enabling during an active turn, step/time/cost limits, OpenCode Go thresholds, Console budgets (global and per-model), external-folder auto-approval (only while ∞ is running, including subagents), rate-limit header parsing for 60+ providers and snapshot persistence, restart recovery, failures and backoff, GUI localization catalog parity/placeholder checks, plus plugin wiring smoke tests.
+- `npm test` runs 80 tests: state transitions, auto-continuation, Resting, enabling during an active turn, mandatory self-review rounds (`reviewRounds`, including disabling with `0`, multiple rounds and repeat-`done` bypass protection), step/time/cost limits, OpenCode Go thresholds, Console budgets (global and per-model), external-folder auto-approval (only while ∞ is running, including subagents), rate-limit header parsing for 60+ providers and snapshot persistence, restart recovery, failures and backoff, GUI localization catalog parity/placeholder checks, plus plugin wiring smoke tests.
 - Manually verified: toggling ∞, steering on mid-run enable, auto-continuation after a turn ends, and stopping on a Go threshold with transition to `blocked` without auto-continuation.
 
 ## License

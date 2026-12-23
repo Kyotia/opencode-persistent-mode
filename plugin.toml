@@ -1,7 +1,7 @@
 #:schema ./node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
 id = "persistent-mode"
 name = "Persistent Mode"
-version = "0.1.1"
+version = "0.2.0"
 contract = "1.22"
 entry = "gui/init.ts"
 description = "Autonomous goal-driven Persistent mode (∞) for OpenCode Desktop: one-click toggle, Resting, limits and budgets."

@@ -67,6 +67,7 @@ export const PersistentRpc = Rpc.define({
               maxCostUsd: { type: "number", minimum: 0 },
               maxConsecutiveFailures: { type: "number", minimum: 0 },
               maxStalledSteps: { type: "number", minimum: 0 },
+              reviewRounds: { type: "number", minimum: 0 },
               maxRollingPercent: { type: "number", minimum: 0, maximum: 100 },
               maxWeeklyPercent: { type: "number", minimum: 0, maximum: 100 },
               maxMonthlyPercent: { type: "number", minimum: 0, maximum: 100 },

@@ -29,6 +29,7 @@ import {
   recoveryText,
   resumeText,
   retryText,
+  reviewText,
   wakeText,
 } from "./prompt.ts"
 import { hydrateProviderUsage, parseRateLimitHeaders, providerDisplayName } from "./provider-usage.ts"
@@ -143,7 +144,7 @@ function normalizeTasks(input: unknown): Task[] {
 
 function hydratePending(raw: unknown): PendingDirective | undefined {
   if (!isRecord(raw)) return undefined
-  if (raw.kind !== "done" && raw.kind !== "rest" && raw.kind !== "wait") return undefined
+  if (raw.kind !== "done" && raw.kind !== "review" && raw.kind !== "rest" && raw.kind !== "wait") return undefined
   const setAt = finiteNumber(raw.setAt) ?? 0
   const pending: PendingDirective = { kind: raw.kind, setAt }
   const summary = cleanText(raw.summary, MAX_SUMMARY)
@@ -190,6 +191,8 @@ function hydrateState(raw: unknown, defaults: Limits): PersistentState | null {
     lastCost: finiteNumber(raw.lastCost) ?? null,
     consecutiveFailures: Math.max(0, Math.floor(finiteNumber(raw.consecutiveFailures) ?? 0)),
   }
+  const reviewRoundsDone = Math.max(0, Math.floor(finiteNumber(raw.reviewRoundsDone) ?? 0))
+  if (reviewRoundsDone > 0) state.reviewRoundsDone = reviewRoundsDone
   if (typeof raw.lastError === "string") state.lastError = raw.lastError
   const retryAt = finiteNumber(raw.retryAt)
   if (retryAt !== undefined) state.retryAt = retryAt
@@ -325,7 +328,10 @@ export class PersistentEngine {
       const now = this.now()
       const savedDefaults = await this.storage.get(DEFAULTS_KEY)
       if (isRecord(savedDefaults) && isRecord(savedDefaults.limits)) {
-        this.defaults = normalizeLimits(this.defaults, savedDefaults.limits)
+        // reviewRounds has no persisted UI override: the plugin option always owns it.
+        const savedLimits = { ...savedDefaults.limits }
+        delete savedLimits.reviewRounds
+        this.defaults = normalizeLimits(this.defaults, savedLimits)
       }
       if (isRecord(savedDefaults) && typeof savedDefaults.autoApproveExternal === "boolean") {
         this.autoApproveExternal = savedDefaults.autoApproveExternal
@@ -747,7 +753,8 @@ export class PersistentEngine {
       this.cancelTimer(sessionID, "retry")
 
       const directive = state.pending
-      delete state.pending
+      const review = directive?.kind === "review" ? directive : undefined
+      if (!review) delete state.pending
 
       if (directive?.kind === "done") {
         state.phase = "completed"
@@ -802,6 +809,24 @@ export class PersistentEngine {
       state.lastActiveStart = now
       state.updatedAt = now
       await this.syncCost(state)
+
+      if (review) {
+        delete state.pending
+        await this.persist(state)
+        this.emit({ sessionID, directory: state.directory })
+        const delivered = await this.send(state, {
+          id: `persistent:${sessionID}:review:${state.iteration}`,
+          text: reviewText(state, { summary: review.summary, evidence: review.evidence }),
+          description: `Persistent mode · self-review ${(state.reviewRoundsDone ?? 0) + 1}/${Math.max(1, Math.floor(state.limits.reviewRounds ?? 0))}`,
+          kind: "review",
+        })
+        if (delivered) {
+          state.reviewRoundsDone = (state.reviewRoundsDone ?? 0) + 1
+          await this.persist(state)
+        }
+        return
+      }
+
       await this.persist(state)
       this.emit({ sessionID, directory: state.directory })
       await this.send(state, {
@@ -881,6 +906,17 @@ export class PersistentEngine {
       if (action === "done") {
         const summary = cleanText(input.summary, MAX_SUMMARY) ?? state.summary
         const evidence = cleanText(input.evidence, MAX_SUMMARY) ?? ""
+        const reviewRounds = Math.max(0, Math.floor(state.limits.reviewRounds ?? 0))
+        const reviewsDone = state.reviewRoundsDone ?? 0
+        if (reviewRounds > 0 && reviewsDone < reviewRounds) {
+          const round = reviewsDone + 1
+          state.pending = { kind: "review", setAt: now, summary, evidence }
+          await this.persist(state)
+          this.emit({ sessionID: state.sessionID, directory: state.directory })
+          return {
+            content: `Self-review required before completion (round ${round} of ${reviewRounds}). The goal is still running. End your turn to start the mandatory self-review step: re-check every completion criterion against the real workspace, run the relevant tests, build and checks yourself, look for bugs, edge cases, regressions and rough edges, and fix anything unfinished. If you fix or improve something, verify again and record it with action progress. Then call done again with concrete evidence; the goal completes after this review and the next verified done.`,
+          }
+        }
         state.pending = { kind: "done", setAt: now, summary, evidence }
         await this.persist(state)
         this.emit({ sessionID: state.sessionID, directory: state.directory })
@@ -959,6 +995,7 @@ export class PersistentEngine {
       delete state.retryAt
       delete state.pending
       delete state.waitQuestion
+      state.reviewRoundsDone = 0
       this.cancelTimers(sessionID)
 
       const violation = await this.checkBudget(state, now, 0)
@@ -1038,6 +1075,7 @@ export class PersistentEngine {
       }
       state.lastProgressIteration = state.iteration
       state.consecutiveFailures = 0
+      state.reviewRoundsDone = 0
       delete state.retryAt
       delete state.lastError
       this.cancelTimer(input.sessionID, "retry")
@@ -1205,6 +1243,7 @@ export class PersistentEngine {
       costStart: null,
       lastCost: null,
       consecutiveFailures: 0,
+      reviewRoundsDone: 0,
     }
   }
 
@@ -1223,6 +1262,7 @@ export class PersistentEngine {
     state.activeMs = 0
     state.lastActiveStart = now
     state.consecutiveFailures = 0
+    state.reviewRoundsDone = 0
     state.costStart = (await this.costOf(state.sessionID)) ?? 0
     state.lastCost = state.costStart
     delete state.lastError
@@ -1318,9 +1358,11 @@ export class PersistentEngine {
   }
 
   private async persistDefaults(): Promise<void> {
+    const limits: Partial<Limits> = { ...this.defaults }
+    delete limits.reviewRounds
     await this.storage.set(DEFAULTS_KEY, {
       version: 1,
-      limits: this.defaults,
+      limits,
       autoApproveExternal: this.autoApproveExternal,
     })
   }
@@ -1421,7 +1463,7 @@ export class PersistentEngine {
   private async send(
     state: PersistentState,
     message: { id: string; text: string; description: string; kind: string; delivery?: "steer" | "queue" },
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
       await this.runtime.synthetic({
         sessionID: state.sessionID,
@@ -1430,8 +1472,10 @@ export class PersistentEngine {
         description: message.description,
         delivery: message.delivery,
       })
+      return true
     } catch (error) {
       await this.fail(state, { type: "plugin.send", message: `Could not start the next step: ${errorMessage(error)}` }, this.now())
+      return false
     }
   }
 

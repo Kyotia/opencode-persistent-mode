@@ -104,8 +104,8 @@ describe("automatic continuation", () => {
 })
 
 describe("agent directives", () => {
-  it("completes the goal when the agent reports done, without another continuation", async () => {
-    const h = makeHarness()
+  it("completes immediately when self-review rounds are disabled", async () => {
+    const h = makeHarness({ defaults: { reviewRounds: 0 } })
     await start(h)
     const result = await h.engine.onTool({
       sessionID: SESSION,
@@ -224,6 +224,193 @@ describe("agent directives", () => {
   })
 })
 
+describe("self-review before completion", () => {
+  it("turns the first done into a mandatory self-review step and completes only on the next done", async () => {
+    const h = makeHarness()
+    await start(h, "Fix the save corruption and verify it")
+
+    const first = await h.engine.onTool({
+      sessionID: SESSION,
+      action: "done",
+      summary: "Fixed the save corruption",
+      evidence: "npm test: 12 passed",
+    })
+    expect(first.content).toMatch(/self-review/i)
+    expect(first.content).toContain("1")
+    let view = await h.engine.describe({ sessionID: SESSION, directory: DIR })
+    expect(view.phase).toBe("running")
+
+    await idle(h)
+    view = await h.engine.describe({ sessionID: SESSION, directory: DIR })
+    expect(view.phase).toBe("running")
+    expect(view.iteration).toBe(1)
+    expect(h.runtime.syntheticCalls).toHaveLength(1)
+    const review = h.runtime.syntheticCalls[0]!
+    expect(review.description).toMatch(/self-review/i)
+    expect(review.text).toContain("Fix the save corruption and verify it")
+    expect(review.text).toContain("Fixed the save corruption")
+    expect(review.text).toContain("npm test: 12 passed")
+    expect(review.text).toMatch(/tests|build|checks/i)
+    expect(review.text).toContain("done")
+
+    const second = await h.engine.onTool({
+      sessionID: SESSION,
+      action: "done",
+      summary: "Reviewed everything; fixed an edge case as well",
+      evidence: "npm run check: 71 passed; build clean",
+    })
+    expect(second.content).toMatch(/done/i)
+    await idle(h)
+    view = await h.engine.describe({ sessionID: SESSION, directory: DIR })
+    expect(view.phase).toBe("completed")
+    expect(view.completedSummary).toContain("Reviewed everything")
+    expect(view.completedEvidence).toContain("npm run check")
+    expect(h.runtime.syntheticCalls).toHaveLength(1)
+  })
+
+  it("accepts the next done after the review found and fixed an issue", async () => {
+    const h = makeHarness()
+    await start(h)
+    await h.engine.onTool({ sessionID: SESSION, action: "done", summary: "First claim", evidence: "tests" })
+    await idle(h)
+    expect(h.runtime.syntheticCalls).toHaveLength(1)
+
+    await h.engine.onTool({
+      sessionID: SESSION,
+      action: "progress",
+      summary: "Review found a missing edge case; fixed and retested",
+    })
+    const result = await h.engine.onTool({
+      sessionID: SESSION,
+      action: "done",
+      summary: "Edge case fixed and verified",
+      evidence: "npm test: 71 passed",
+    })
+    expect(result.content).toMatch(/done/i)
+    await idle(h)
+    const view = await h.engine.describe({ sessionID: SESSION, directory: DIR })
+    expect(view.phase).toBe("completed")
+    expect(view.completedSummary).toContain("Edge case fixed")
+    expect(h.runtime.syntheticCalls).toHaveLength(1)
+  })
+
+  it("cannot be bypassed by calling done repeatedly in the same turn", async () => {
+    const h = makeHarness()
+    await start(h)
+    await h.engine.onTool({ sessionID: SESSION, action: "done", summary: "first" })
+    const second = await h.engine.onTool({ sessionID: SESSION, action: "done", summary: "second" })
+    expect(second.content).toMatch(/self-review/i)
+    await idle(h)
+    const view = await h.engine.describe({ sessionID: SESSION, directory: DIR })
+    expect(view.phase).toBe("running")
+    expect(h.runtime.syntheticCalls).toHaveLength(1)
+    expect(h.runtime.syntheticCalls[0]!.description).toMatch(/self-review/i)
+  })
+
+  it("can be disabled with reviewRounds: 0 so done completes immediately", async () => {
+    const h = makeHarness({ defaults: { reviewRounds: 0 } })
+    await start(h)
+    await h.engine.onTool({
+      sessionID: SESSION,
+      action: "done",
+      summary: "Done immediately",
+      evidence: "checks passed",
+    })
+    await idle(h)
+    const view = await h.engine.describe({ sessionID: SESSION, directory: DIR })
+    expect(view.phase).toBe("completed")
+    expect(h.runtime.syntheticCalls).toHaveLength(0)
+  })
+
+  it("requires the configured number of review rounds", async () => {
+    const h = makeHarness({ defaults: { reviewRounds: 2 } })
+    await start(h)
+    await h.engine.onTool({ sessionID: SESSION, action: "done", summary: "claim 1", evidence: "e1" })
+    await idle(h)
+    expect(h.runtime.syntheticCalls).toHaveLength(1)
+    expect(h.runtime.syntheticCalls[0]!.description).toContain("1/2")
+
+    const second = await h.engine.onTool({
+      sessionID: SESSION,
+      action: "done",
+      summary: "claim 2",
+      evidence: "e2",
+    })
+    expect(second.content).toMatch(/self-review/i)
+    await idle(h)
+    expect(h.runtime.syntheticCalls).toHaveLength(2)
+    expect(h.runtime.syntheticCalls[1]!.description).toContain("2/2")
+    expect((await h.engine.describe({ sessionID: SESSION, directory: DIR })).phase).toBe("running")
+
+    await h.engine.onTool({ sessionID: SESSION, action: "done", summary: "final", evidence: "e3" })
+    await idle(h)
+    const view = await h.engine.describe({ sessionID: SESSION, directory: DIR })
+    expect(view.phase).toBe("completed")
+    expect(view.completedSummary).toBe("final")
+    expect(h.runtime.syntheticCalls).toHaveLength(2)
+  })
+
+  it("lets continue cancel a pending review request before the review step starts", async () => {
+    const h = makeHarness()
+    await start(h)
+    await h.engine.onTool({ sessionID: SESSION, action: "done", summary: "premature" })
+    await h.engine.onTool({ sessionID: SESSION, action: "continue" })
+    await idle(h)
+    let view = await h.engine.describe({ sessionID: SESSION, directory: DIR })
+    expect(view.phase).toBe("running")
+    expect(h.runtime.syntheticCalls).toHaveLength(1)
+    expect(h.runtime.syntheticCalls[0]!.description).not.toMatch(/self-review/i)
+
+    const result = await h.engine.onTool({ sessionID: SESSION, action: "done", summary: "done now" })
+    expect(result.content).toMatch(/self-review/i)
+    await idle(h)
+    view = await h.engine.describe({ sessionID: SESSION, directory: DIR })
+    expect(view.phase).toBe("running")
+    expect(h.runtime.syntheticCalls).toHaveLength(2)
+    expect(h.runtime.syntheticCalls[1]!.description).toMatch(/self-review/i)
+  })
+
+  it("keeps the reviewRounds option effective after thresholds are saved", async () => {
+    const storage = new MemoryStorage()
+    const first = makeHarness({ storage })
+    await first.engine.setThresholds({
+      sessionID: null,
+      directory: DIR,
+      limits: { maxRollingPercent: 70, maxWeeklyPercent: 80, maxMonthlyPercent: 85 },
+    })
+
+    const second = makeHarness({ storage, defaults: { reviewRounds: 0 } })
+    await second.engine.restore()
+    const status = await second.engine.usageStatus({ sessionID: null, directory: DIR })
+    expect(status.limits.reviewRounds).toBe(0)
+    expect(status.limits.maxRollingPercent).toBe(70)
+  })
+
+  it("resets the self-review requirement when the goal is edited", async () => {
+    const h = makeHarness()
+    await start(h)
+    await h.engine.onTool({ sessionID: SESSION, action: "done", summary: "claim" })
+    await idle(h)
+    expect(h.runtime.syntheticCalls).toHaveLength(1)
+
+    // The review already happened, but the user changes the goal and criteria.
+    await h.engine.editGoal({ sessionID: SESSION, goal: "Expanded goal", doneCriteria: "New criteria are verified" })
+    const result = await h.engine.onTool({
+      sessionID: SESSION,
+      action: "done",
+      summary: "all verified",
+      evidence: "ok",
+    })
+    expect(result.content).toMatch(/self-review/i)
+    await idle(h)
+    const view = await h.engine.describe({ sessionID: SESSION, directory: DIR })
+    expect(view.phase).toBe("running")
+    // One steer from editGoal plus the review step.
+    expect(h.runtime.syntheticCalls).toHaveLength(3)
+    expect(h.runtime.syntheticCalls[2]!.description).toMatch(/self-review/i)
+  })
+})
+
 describe("pause, resume and stop", () => {
   it("pauses a running goal, interrupts the session and stops auto-continuation", async () => {
     const h = makeHarness()
@@ -296,7 +483,7 @@ describe("pause, resume and stop", () => {
   })
 
   it("edits the goal and criteria, and turns an edited completed goal into a paused one", async () => {
-    const h = makeHarness()
+    const h = makeHarness({ defaults: { reviewRounds: 0 } })
     await start(h)
     let view = await h.engine.editGoal({ sessionID: SESSION, goal: "New goal", doneCriteria: "Build is green" })
     expect(view.goal).toBe("New goal")
@@ -841,7 +1028,14 @@ describe("model context", () => {
     const h = makeHarness()
     expect(h.engine.buildContext(SESSION)).toBeNull()
     await start(h)
+    expect(h.engine.buildContext(SESSION)).toMatch(/self-review/i)
+
     await h.engine.onTool({ sessionID: SESSION, action: "done", summary: "done" })
+    await idle(h)
+    // Still active during the mandatory self-review step.
+    expect(h.engine.buildContext(SESSION)).not.toBeNull()
+
+    await h.engine.onTool({ sessionID: SESSION, action: "done", summary: "reviewed", evidence: "checks passed" })
     await idle(h)
     expect(h.engine.buildContext(SESSION)).toBeNull()
   })

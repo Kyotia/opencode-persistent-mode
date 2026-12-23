@@ -21,7 +21,7 @@ const TOOL_INPUT_SCHEMA = {
       type: "string",
       enum: ["plan", "progress", "rest", "wait", "done", "continue"],
       description:
-        "plan: record criteria and tasks; progress: update summary/tasks; rest: wait without tokens; wait: ask the user; done: finish the verified goal; continue: clear a pending rest/wait/done request.",
+        "plan: record criteria and tasks; progress: update summary/tasks; rest: wait without tokens; wait: ask the user; done: request verified goal completion (starts a mandatory self-review step first unless reviewRounds is 0); continue: clear a pending rest/wait/done/review request.",
     },
     doneCriteria: { type: "string", description: "Verifiable definition of done." },
     tasks: {

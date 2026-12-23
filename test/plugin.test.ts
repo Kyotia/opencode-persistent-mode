@@ -28,7 +28,7 @@ afterEach(async () => {
   while (cleanups.length > 0) await cleanups.pop()!()
 })
 
-async function setupPlugin(): Promise<PluginTestHarness> {
+async function setupPlugin(options: Record<string, unknown> = {}): Promise<PluginTestHarness> {
   const store = new Map<string, unknown>()
   const hooks = new Map<string, (...args: any[]) => any>()
   const permissionHooks = new Map<string, (...args: any[]) => any>()
@@ -39,7 +39,7 @@ async function setupPlugin(): Promise<PluginTestHarness> {
   let rpc: PluginTestHarness["rpc"] = {}
 
   const ctx = {
-    options: {},
+    options,
     location: { directory: DIRECTORY },
     integration: {
       connection: {
@@ -164,6 +164,45 @@ describe("plugin wiring", () => {
     expect(prompt).toContain("Ship the fix")
     expect(prompt).toMatch(/automatically continue/i)
     expect("persistent" in activeEvent.tools).toBe(true)
+  })
+
+  it("gates done behind a mandatory self-review step via the persistent tool and idle hook", async () => {
+    const h = await setupPlugin()
+    const sessionID = "ses_review_default"
+    await h.rpc.toggle({ sessionID: null, directory: DIRECTORY })
+    await h.hooks.get("prompt")!({ sessionID, prompt: { text: "Ship a verified fix" } })
+    const tool = h.tools.find((entry) => entry.name === "persistent")!
+
+    const first = await tool.execute(
+      { action: "done", summary: "Fix shipped", evidence: "tests passed" },
+      { sessionID },
+    )
+    expect(first.content).toMatch(/self-review/i)
+    await h.hooks.get("experimental.idle")!({ sessionID })
+    expect((await h.rpc.state({ sessionID, directory: DIRECTORY })).phase).toBe("running")
+    expect(h.syntheticCalls).toHaveLength(1)
+    expect(h.syntheticCalls[0]!.description).toMatch(/self-review/i)
+    expect(h.syntheticCalls[0]!.text).toContain("Ship a verified fix")
+
+    await tool.execute({ action: "done", summary: "Reviewed and verified", evidence: "build clean" }, { sessionID })
+    await h.hooks.get("experimental.idle")!({ sessionID })
+    const state = await h.rpc.state({ sessionID, directory: DIRECTORY })
+    expect(state.phase).toBe("completed")
+    expect(h.syntheticCalls).toHaveLength(1)
+  })
+
+  it("accepts reviewRounds: 0 from plugin options to disable the self-review gate", async () => {
+    const h = await setupPlugin({ reviewRounds: 0 })
+    const sessionID = "ses_review_off"
+    await h.rpc.toggle({ sessionID: null, directory: DIRECTORY })
+    await h.hooks.get("prompt")!({ sessionID, prompt: { text: "Quick verified task" } })
+    const tool = h.tools.find((entry) => entry.name === "persistent")!
+
+    const result = await tool.execute({ action: "done", summary: "Done", evidence: "checks passed" }, { sessionID })
+    expect(result.content).toMatch(/done/i)
+    await h.hooks.get("experimental.idle")!({ sessionID })
+    expect((await h.rpc.state({ sessionID, directory: DIRECTORY })).phase).toBe("completed")
+    expect(h.syntheticCalls).toHaveLength(0)
   })
 
   it("applies enabling during a busy turn via steer and disables without interrupting", async () => {
