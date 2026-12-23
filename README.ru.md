@@ -6,7 +6,7 @@
 
 Плагин для OpenCode Desktop, который добавляет автономный режим работы к цели: агент сам продолжает шаги после окончания хода, ведёт цель, план и прогресс, умеет уходить в Resting без расхода токенов и останавливается по готовности или лимитам.
 
-Репозиторий: [github.com/Kyotia/opencode-persistent-mode](https://github.com/Kyotia/opencode-persistent-mode) · Автор: [drize (Kyotia)](https://github.com/Kyotia)
+Репозиторий: [github.com/Kyotia/opencode-persistent-mode](https://github.com/Kyotia/opencode-persistent-mode) · Автор: [drize (Kyotia)](https://github.com/Kyotia) · Контрибьюторы: DeepSeek
 
 ## Возможности
 
