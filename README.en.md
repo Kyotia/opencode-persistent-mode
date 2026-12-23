@@ -1,6 +1,5 @@
 # Persistent Mode (∞) for OpenCode Desktop
 
-[![CI](https://github.com/Kyotia/opencode-persistent-mode/actions/workflows/ci.yml/badge.svg)](https://github.com/Kyotia/opencode-persistent-mode/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 [Русская версия](README.md)
@@ -154,7 +153,6 @@ npm run check
 
 - `npm run typecheck` checks both the server and GUI TypeScript projects.
 - `npm test` runs 65 tests: state transitions, auto-continuation, Resting, enabling during an active turn, step/time/cost limits, OpenCode Go thresholds, Console budgets (global and per-model), external-folder auto-approval (only while ∞ is running, including subagents), rate-limit header parsing for 60+ providers and snapshot persistence, restart recovery, failures and backoff, plus plugin wiring smoke tests.
-- GitHub Actions CI runs `npm ci`, `npm run typecheck` and `npm test` on every push and pull request.
 - Manually verified: toggling ∞, steering on mid-run enable, auto-continuation after a turn ends, and stopping on a Go threshold with transition to `blocked` without auto-continuation.
 
 ## License
