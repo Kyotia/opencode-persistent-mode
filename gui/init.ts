@@ -9,7 +9,6 @@ import type {
   ProviderUsageSnapshot,
   ProviderUsageWindow,
   StateView,
-  TaskStatus,
   UsageStatus,
   ViewPhase,
 } from "../src/types.js"
@@ -24,6 +23,7 @@ type StatusColor =
   | "status-danger"
   | "status-info"
   | "accent"
+type Translate = (key: string, args?: Record<string, any>) => string
 
 interface Target {
   key: string
@@ -51,12 +51,12 @@ const VIOLET_PRESS = "#5b21b6"
 const VIOLET_LIGHT = "#a78bfa"
 const USAGE_REFRESH_MS = 10_000
 
-function formatRemaining(ms: number): string {
+function formatRemaining(ms: number, t: Translate): string {
   const total = Math.max(0, Math.ceil(ms / 1000))
   const hours = Math.floor(total / 3600)
   const minutes = Math.floor((total % 3600) / 60)
   const seconds = total % 60
-  if (hours > 0) return `${hours}ч ${String(minutes).padStart(2, "0")}м`
+  if (hours > 0) return t("time.hoursMinutes", { hours, minutes: String(minutes).padStart(2, "0") })
   return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
 }
 
@@ -82,27 +82,31 @@ function isEngaged(state: StateView | undefined): boolean {
   return !!state && !!state.limits && isKnownPhase(state.phase) && state.phase !== "off"
 }
 
-function phaseMeta(phase: ViewPhase, waiting: WaitingKind): PhaseMeta {
+function phaseMeta(phase: ViewPhase, waiting: WaitingKind, t: Translate): PhaseMeta {
   if (phase === "running") {
-    if (waiting === "permission") return { label: "Нужно разрешение", color: "status-warning", badge: "warning" }
-    if (waiting === "question") return { label: "Нужен ответ", color: "status-warning", badge: "warning" }
-    return { label: "Работает", color: "status-success", badge: "accent" }
+    if (waiting === "permission") {
+      return { label: t("phase.running_permission"), color: "status-warning", badge: "warning" }
+    }
+    if (waiting === "question") {
+      return { label: t("phase.running_question"), color: "status-warning", badge: "warning" }
+    }
+    return { label: t("phase.running"), color: "status-success", badge: "accent" }
   }
   switch (phase) {
     case "armed":
-      return { label: "Включён", color: "accent", badge: "accent" }
+      return { label: t("phase.armed"), color: "accent", badge: "accent" }
     case "resting":
-      return { label: "Отдыхает", color: "status-info", badge: "neutral" }
+      return { label: t("phase.resting"), color: "status-info", badge: "neutral" }
     case "waiting_user":
-      return { label: "Ждёт ответа", color: "status-warning", badge: "warning" }
+      return { label: t("phase.waiting_user"), color: "status-warning", badge: "warning" }
     case "paused":
-      return { label: "Пауза", color: "text-weak", badge: "neutral" }
+      return { label: t("phase.paused"), color: "text-weak", badge: "neutral" }
     case "blocked":
-      return { label: "Остановлен", color: "status-danger", badge: "danger" }
+      return { label: t("phase.blocked"), color: "status-danger", badge: "danger" }
     case "completed":
-      return { label: "Готово", color: "status-success", badge: "success" }
+      return { label: t("phase.completed"), color: "status-success", badge: "success" }
     default:
-      return { label: "Выкл", color: "text-weak", badge: "neutral" }
+      return { label: t("phase.off"), color: "text-weak", badge: "neutral" }
   }
 }
 
@@ -201,12 +205,24 @@ function goMeter(value: GoMeter | undefined): GoMeter {
   }
 }
 
+function localizeUsageError(raw: string, t: Translate): string {
+  if (raw === "OpenCode Go unavailable") return t("error.goUnavailable")
+  if (raw === "OpenCode Go not connected") return t("error.goNotConnected")
+  return raw
+}
+
+function budgetLabel(budget: ConsoleBudget, t: Translate): string {
+  return budget.nameKey ? t(budget.nameKey, budget.nameParams) : budget.name
+}
+
 export default plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server")
   const Popover = ctx.GetService("Popover")
   const Dialog = ctx.GetService("Dialog")
   const Toast = ctx.GetService("Toast")
   const Sessions = ctx.GetService("Sessions")
+  const I18n = ctx.GetService("I18n")
+  const t: Translate = (key, args) => I18n.T(key, args)
 
   const changed = ctx.CreateSignal()
   const cache = new Map<string, StateView>()
@@ -343,7 +359,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function toastError(message: string): void {
-    Toast.Error("Persistent mode", message)
+    Toast.Error(t("app.name"), message)
   }
 
   async function rpc<T>(
@@ -365,7 +381,7 @@ export default plugin.defineWindow((ctx) => {
         return { ok: false, error: message }
       }
       const data = unwrapRpc(res.json)
-      if (data === undefined || data === null) return { ok: false, error: "Пустой ответ сервера" }
+      if (data === undefined || data === null) return { ok: false, error: t("error.emptyResponse") }
       return { ok: true, data: data as T }
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
@@ -380,7 +396,7 @@ export default plugin.defineWindow((ctx) => {
     const res = await rpc<unknown>(method, input, directory)
     if (!res.ok) return res
     const state = normalizeState(res.data)
-    if (!state) return { ok: false, error: "Сервер вернул неожиданный формат состояния" }
+    if (!state) return { ok: false, error: t("error.invalidState") }
     return { ok: true, data: state }
   }
 
@@ -471,7 +487,7 @@ export default plugin.defineWindow((ctx) => {
             bump()
             return
           }
-          usageError.set(key, "Сервер вернул неожиданный формат лимитов")
+          usageError.set(key, t("error.invalidUsage"))
         } else {
           usageError.set(key, res.error)
         }
@@ -509,7 +525,7 @@ export default plugin.defineWindow((ctx) => {
       target.directory,
     )
     if (!res.ok) {
-      toastError(`Не удалось сохранить пороги: ${res.error}`)
+      toastError(t("toast.thresholdsSaveFailed", { error: res.error }))
       return
     }
     const body = res.data as { state?: unknown; usage?: unknown }
@@ -524,7 +540,7 @@ export default plugin.defineWindow((ctx) => {
       if (state) {
         updateState(target, state)
         if (previous === "running" && state.phase === "blocked" && state.stopReason) {
-          Toast.Info("Persistent mode", "Порог достигнут — агент остановлен.")
+          Toast.Info(t("app.name"), t("toast.thresholdReached"))
         }
       } else {
         refreshKey(target, true)
@@ -543,7 +559,7 @@ export default plugin.defineWindow((ctx) => {
     const res = await rpc<unknown>("setAutoApproveExternal", { enabled }, target.directory)
     if (!res.ok) {
       if (previous) usageCache.set(target.key, previous)
-      toastError(`Не удалось переключить автоподтверждение: ${res.error}`)
+      toastError(t("toast.autoApproveFailed", { error: res.error }))
       bump()
       return
     }
@@ -560,12 +576,12 @@ export default plugin.defineWindow((ctx) => {
       ? `${limits.maxRollingPercent}, ${limits.maxWeeklyPercent}, ${limits.maxMonthlyPercent}`
       : "85, 90, 90"
     const raw = await Dialog.PromptAsync({
-      title: "Пороги остановки",
-      body: "Три процента через запятую: 5-часовое окно, неделя, месяц. 0 — выключить порог. При достижении агент останавливается и текущий ход прерывается.",
+      title: t("dialog.thresholds.title"),
+      body: t("dialog.thresholds.body"),
       initial,
       placeholder: "85, 90, 90",
-      confirmLabel: "Сохранить",
-      cancelLabel: "Отмена",
+      confirmLabel: t("dialog.thresholds.confirm"),
+      cancelLabel: t("dialog.thresholds.cancel"),
     })
     if (raw == null) return
     const parts = raw
@@ -574,7 +590,7 @@ export default plugin.defineWindow((ctx) => {
       .filter(Boolean)
       .map((part) => Number(part.replace(",", ".")))
     if (parts.length !== 3 || parts.some((value) => !Number.isFinite(value) || value < 0 || value > 100)) {
-      toastError("Нужны три числа от 0 до 100: 5ч, неделя, месяц.")
+      toastError(t("toast.thresholdsInvalid"))
       return
     }
     await applyThresholds(target, {
@@ -582,7 +598,7 @@ export default plugin.defineWindow((ctx) => {
       maxWeeklyPercent: parts[1]!,
       maxMonthlyPercent: parts[2]!,
     })
-    Toast.Success("Persistent mode", "Пороги остановки обновлены.")
+    Toast.Success(t("app.name"), t("toast.thresholdsUpdated"))
   }
 
   // ---- actions ---------------------------------------------------------
@@ -610,7 +626,7 @@ export default plugin.defineWindow((ctx) => {
     if (!res.ok) {
       updateState(target, previous ?? optimisticOff(previous))
       wakeComposer()
-      toastError(`Не удалось переключить режим: ${res.error}`)
+      toastError(t("toast.toggleFailed", { error: res.error }))
       refreshKey(target, true)
       return
     }
@@ -629,7 +645,7 @@ export default plugin.defineWindow((ctx) => {
     if (!res.ok) {
       updateState(target, previous ?? optimisticOff(previous))
       wakeComposer()
-      toastError(`Не удалось выключить режим: ${res.error}`)
+      toastError(t("toast.disableFailed", { error: res.error }))
       refreshKey(target, true)
       return
     }
@@ -661,10 +677,10 @@ export default plugin.defineWindow((ctx) => {
         const state = cache.get(target.key)
         const active = isEngaged(state)
         const waiting = waitingKind(target)
-        const meta = phaseMeta(state?.phase ?? "off", waiting)
+        const meta = phaseMeta(state?.phase ?? "off", waiting, t)
         const help = active
-          ? `Persistent mode: ${meta.label.toLowerCase()}. Левый клик — выключить, правый — лимиты и остановка`
-          : "Persistent mode (∞): включить для этого чата. Правый клик — лимиты и остановка"
+          ? t("toolbar.help.active", { status: meta.label.toLowerCase() })
+          : t("toolbar.help.inactive")
         // A native ui.button handles physical presses, focus and its own press frames.
         // The surrounding frame only paints the purple active background and catches
         // secondary clicks for the limits popover.
@@ -693,7 +709,7 @@ export default plugin.defineWindow((ctx) => {
                   variant: "ghost",
                   help,
                   helpSide: "top",
-                  label: active ? "Выключить Persistent mode" : "Включить Persistent mode",
+                  label: active ? t("toolbar.label.disable") : t("toolbar.label.enable"),
                   onPress: view.Handler(() => pressInfinity(target)),
                 }),
               ],
@@ -709,14 +725,14 @@ export default plugin.defineWindow((ctx) => {
   // Empty helper popover used only to force a composer frame on a left click.
   ctx.AddPopover({
     id: REFRESH_ID,
-    title: "Persistent mode",
+    title: t("app.name"),
     width: 1,
     render: () => null,
   })
 
   ctx.AddPopover({
     id: USAGE_PANEL_ID,
-    title: "Лимиты и остановка",
+    title: t("panel.title"),
     width: 400,
     render: (view, props) => {
       const data = props.data as Target | undefined
@@ -746,18 +762,19 @@ export default plugin.defineWindow((ctx) => {
     const reset =
       m.resetsAt > 0
         ? m.resetsAt > now
-          ? `сброс через ${formatRemaining(m.resetsAt - now)}`
-          : "окно скоро сбросится"
-        : "время сброса неизвестно"
-    const thresholdText = threshold > 0 ? `стоп при ${threshold}%` : "без остановки по этому окну"
+          ? t("meter.resetIn", { time: formatRemaining(m.resetsAt - now, t) })
+          : t("meter.resetSoon")
+        : t("meter.resetUnknown")
+    const thresholdText =
+      threshold > 0 ? t("meter.threshold", { percent: threshold }) : t("meter.noThreshold")
     return ui.col({ w: "full", gap: 4 }, [
       ui.row({ w: "full", align: "center", gap: 8 }, [
         ui.text(label, { size: 13, weight: "semibold", color: "text-strong" }),
         ui.spacer({}),
         ...(m.limited
-          ? [ui.badge({ text: "лимит исчерпан", variant: "danger" as BadgeVariant })]
+          ? [ui.badge({ text: t("badge.limitReached"), variant: "danger" as BadgeVariant })]
           : reached
-            ? [ui.badge({ text: "порог достигнут", variant: "warning" as BadgeVariant })]
+            ? [ui.badge({ text: t("badge.thresholdReached"), variant: "warning" as BadgeVariant })]
             : []),
         ui.text(formatPercent(m.percent), {
           size: 14,
@@ -783,14 +800,22 @@ export default plugin.defineWindow((ctx) => {
     const reset =
       budget.resetsAt > 0
         ? budget.resetsAt > now
-          ? `сброс через ${formatRemaining(budget.resetsAt - now)}`
-          : "окно скоро сбросится"
+          ? t("meter.resetIn", { time: formatRemaining(budget.resetsAt - now, t) })
+          : t("meter.resetSoon")
         : ""
-    const thresholdText = threshold > 0 ? `стоп при ${threshold}%` : "без остановки"
+    const thresholdText =
+      threshold > 0 ? t("meter.threshold", { percent: threshold }) : t("meter.noThresholdBudget")
     return ui.col({ w: "full", gap: 4 }, [
       ui.row({ w: "full", align: "center", gap: 8 }, [
-        ui.text(budget.name, { size: 13, weight: "semibold", color: "text-strong", grow: 1, truncate: true, noWrap: true }),
-        ...(reached ? [ui.badge({ text: "порог достигнут", variant: "warning" as BadgeVariant })] : []),
+        ui.text(budgetLabel(budget, t), {
+          size: 13,
+          weight: "semibold",
+          color: "text-strong",
+          grow: 1,
+          truncate: true,
+          noWrap: true,
+        }),
+        ...(reached ? [ui.badge({ text: t("badge.thresholdReached"), variant: "warning" as BadgeVariant })] : []),
         ui.text(formatPercent(budget.percent), {
           size: 14,
           weight: "bold",
@@ -817,12 +842,14 @@ export default plugin.defineWindow((ctx) => {
     const reset =
       window.resetsAt > 0
         ? window.resetsAt > now
-          ? `сброс через ${formatRemaining(window.resetsAt - now)}`
-          : "окно скоро сбросится"
+          ? t("meter.resetIn", { time: formatRemaining(window.resetsAt - now, t) })
+          : t("meter.resetSoon")
         : ""
+    const windowLabelKey = `provider.window.${window.id}`
+    const windowLabel = I18n.Has(windowLabelKey) ? t(windowLabelKey) : window.label
     return ui.col({ w: "full", gap: 4 }, [
       ui.row({ w: "full", align: "center", gap: 8 }, [
-        ui.text(`${providerName} · ${window.label}`, {
+        ui.text(`${providerName} · ${windowLabel}`, {
           size: 13,
           weight: "semibold",
           color: "text-strong",
@@ -840,7 +867,7 @@ export default plugin.defineWindow((ctx) => {
       ]),
       ui.progressBar({ value: percent, max: 100, tone, height: 6 }),
       ui.row({ w: "full", gap: 6, wrap: true, align: "center" }, [
-        ui.text(`осталось ${formatPercent(remaining)}`, {
+        ui.text(t("provider.remaining", { percent: formatPercent(remaining) }), {
           size: 12,
           color: reached ? "status-warning" : "text-weak",
         }),
@@ -853,7 +880,8 @@ export default plugin.defineWindow((ctx) => {
 
   function renderUsagePanel(view: View, target: Target): UiNode {
     const usage = usageCache.get(target.key)
-    const error = usageError.get(target.key)
+    const rawError = usageError.get(target.key) ?? usage?.error
+    const error = rawError ? localizeUsageError(rawError, t) : undefined
     const state = cache.get(target.key)
     const limits: Pick<Limits, "maxRollingPercent" | "maxWeeklyPercent" | "maxMonthlyPercent" | "maxBudgetPercent"> =
       usage?.limits ??
@@ -864,10 +892,10 @@ export default plugin.defineWindow((ctx) => {
     rows.push(
       ui.row({ w: "full", align: "center", gap: 8 }, [
         ui.text("∞", { size: 22, weight: "bold", color: VIOLET_LIGHT }),
-        ui.text("Лимиты и остановка", { size: 15, weight: "semibold", color: "text-strong" }),
+        ui.text(t("panel.title"), { size: 15, weight: "semibold", color: "text-strong" }),
         ui.spacer({}),
         ui.button({
-          text: "Обновить",
+          text: t("panel.refresh"),
           size: "small",
           variant: "ghost",
           loading: usageLoading.has(target.key),
@@ -883,7 +911,7 @@ export default plugin.defineWindow((ctx) => {
       rows.push(
         ui.row({ w: "full", align: "center", gap: 8, py: 6 }, [
           ui.loader({ size: 14 }),
-          ui.text("Получаю лимиты…", { color: "text-weak" }),
+          ui.text(t("panel.loading"), { color: "text-weak" }),
         ]),
       )
     }
@@ -891,12 +919,9 @@ export default plugin.defineWindow((ctx) => {
     if (error) {
       rows.push(
         ui.frame({ direction: "col", w: "full", gap: 3, px: 10, py: 8, fill: "status-warning-bg", radius: 6 }, [
-          ui.text("Не удалось получить лимиты OpenCode Go", { size: 12, weight: "semibold", color: "status-warning" }),
+          ui.text(t("panel.goError.title"), { size: 12, weight: "semibold", color: "status-warning" }),
           ui.text(error, { size: 12, color: "text-weak", wrap: true }),
-          ui.text(
-            "Пороги остановки всё равно сохранятся и заработают, как только OpenCode Go вернёт проценты. Локальный бюджет работает всегда.",
-            { size: 12, color: "text-weak", wrap: true },
-          ),
+          ui.text(t("panel.goError.body"), { size: 12, color: "text-weak", wrap: true }),
         ]),
       )
     }
@@ -905,16 +930,16 @@ export default plugin.defineWindow((ctx) => {
       const go = usage.go
       rows.push(
         ui.col({ w: "full", gap: 10 }, [
-          meterBlock("5-часовое окно", go.rolling, limits?.maxRollingPercent ?? 0, now),
-          meterBlock("Неделя", go.weekly, limits?.maxWeeklyPercent ?? 0, now),
-          meterBlock("Месяц", go.monthly, limits?.maxMonthlyPercent ?? 0, now),
+          meterBlock(t("go.window.rolling"), go.rolling, limits?.maxRollingPercent ?? 0, now),
+          meterBlock(t("go.window.weekly"), go.weekly, limits?.maxWeeklyPercent ?? 0, now),
+          meterBlock(t("go.window.monthly"), go.monthly, limits?.maxMonthlyPercent ?? 0, now),
         ]),
       )
     } else if (usage && usage.available === false && !error) {
       rows.push(
         ui.frame({ direction: "col", w: "full", gap: 3, px: 10, py: 8, fill: "surface-2", radius: 6 }, [
-          ui.text("OpenCode Go не подключён или у workspace нет Go-лимитов.", { size: 12, color: "text-weak", wrap: true }),
-          ui.text("Локальный бюджет продолжит останавливать агента по шагам, времени и расходу.", {
+          ui.text(t("panel.goUnavailable.line1"), { size: 12, color: "text-weak", wrap: true }),
+          ui.text(t("panel.goUnavailable.line2"), {
             size: 12,
             color: "text-weak",
             wrap: true,
@@ -938,7 +963,7 @@ export default plugin.defineWindow((ctx) => {
     const providers = usage?.providers ?? []
     if (providers.length > 0) {
       rows.push(ui.divider({}))
-      rows.push(ui.text("Провайдеры · автоопределение", { size: 11, weight: "semibold", color: "text-weaker" }))
+      rows.push(ui.text(t("panel.providers.title"), { size: 11, weight: "semibold", color: "text-weaker" }))
       const providerNodes: UiNode[] = []
       for (const provider of providers.slice(0, 6)) {
         const windows = [...provider.windows].sort((a, b) => b.percent - a.percent).slice(0, 2)
@@ -946,7 +971,12 @@ export default plugin.defineWindow((ctx) => {
       }
       rows.push(ui.col({ w: "full", gap: 10 }, providerNodes))
       if (providers.length > 6) {
-        rows.push(ui.text(`…и ещё ${providers.length - 6} провайдер(ов)`, { size: 11, color: "text-weaker" }))
+        rows.push(
+          ui.text(t("panel.providers.more", { count: providers.length - 6 }), {
+            size: 11,
+            color: "text-weaker",
+          }),
+        )
       }
     }
 
@@ -954,7 +984,7 @@ export default plugin.defineWindow((ctx) => {
     rows.push(ui.divider({}))
     rows.push(
       ui.row({ w: "full", align: "center", gap: 10 }, [
-        ui.text("Автоподтверждение доступа к другим папкам", {
+        ui.text(t("panel.autoApprove.title"), {
           size: 13,
           weight: "semibold",
           color: "text-strong",
@@ -963,17 +993,14 @@ export default plugin.defineWindow((ctx) => {
         }),
         ui.switch({
           key: "persistent-auto-approve-external",
-          label: "Автоподтверждение доступа к другим папкам",
+          label: t("panel.autoApprove.title"),
           checked: usage?.autoApproveExternal === true,
           onChange: view.Handler((event) => setAutoApproveExternal(target, event.checked === true)),
         }),
       ]),
     )
     rows.push(
-      ui.text(
-        "Когда ∞ активен, запросы OpenCode на доступ к папкам вне проекта подтверждаются автоматически (включая субагентов). Явные запреты и остальные разрешения не меняются.",
-        { size: 12, color: "text-weak", wrap: true },
-      ),
+      ui.text(t("panel.autoApprove.description"), { size: 12, color: "text-weak", wrap: true }),
     )
 
     // Threshold controls
@@ -982,11 +1009,17 @@ export default plugin.defineWindow((ctx) => {
     const weeklyLimit = limits?.maxWeeklyPercent ?? 0
     const monthlyLimit = limits?.maxMonthlyPercent ?? 0
     if (limits) {
+      const off = t("common.off")
+      const thresholdValue = (value: number): string => (value > 0 ? `${value}%` : off)
       rows.push(
         ui.col({ w: "full", gap: 3 }, [
-          ui.text("Остановить агента, когда использовано", { size: 11, weight: "semibold", color: "text-weaker" }),
+          ui.text(t("panel.thresholds.title"), { size: 11, weight: "semibold", color: "text-weaker" }),
           ui.text(
-            `5ч — ${rollingLimit > 0 ? `${rollingLimit}%` : "выкл"} · неделя — ${weeklyLimit > 0 ? `${weeklyLimit}%` : "выкл"} · месяц — ${monthlyLimit > 0 ? `${monthlyLimit}%` : "выкл"}`,
+            t("panel.thresholds.summary", {
+              rolling: thresholdValue(rollingLimit),
+              weekly: thresholdValue(weeklyLimit),
+              monthly: thresholdValue(monthlyLimit),
+            }),
             { size: 13, color: "text-strong" },
           ),
         ]),
@@ -997,7 +1030,7 @@ export default plugin.defineWindow((ctx) => {
             const selected =
               rollingLimit === value && weeklyLimit === value && monthlyLimit === value
             return ui.button({
-              text: value === 0 ? "Выкл" : `${value}%`,
+              text: value === 0 ? off : `${value}%`,
               size: "small",
               variant: selected ? "outline" : "ghost",
               onPress: view.Handler(() =>
@@ -1010,7 +1043,7 @@ export default plugin.defineWindow((ctx) => {
             })
           }),
           ui.button({
-            text: "Настроить…",
+            text: t("panel.thresholds.custom"),
             size: "small",
             variant: "ghost",
             onPress: view.Handler(() => thresholdsAction(target)),
@@ -1020,10 +1053,7 @@ export default plugin.defineWindow((ctx) => {
     }
 
     rows.push(
-      ui.text(
-        "Проверка идёт на сервере перед каждым шагом и каждые 30 секунд, даже если окно OpenCode закрыто. При достижении порога агент останавливается и текущий ход прерывается. Когда окно лимита сбросится, поднимите порог и включите ∞ заново.",
-        { size: 12, color: "text-weak", wrap: true },
-      ),
+      ui.text(t("panel.footer"), { size: 12, color: "text-weak", wrap: true }),
     )
 
     return popoverCard(400, rows)
@@ -1064,6 +1094,13 @@ export default plugin.defineWindow((ctx) => {
 
   Sessions.Changed.Connect(() => {
     bump()
+  })
+
+  // Re-render plugin UI when the OpenCode interface language changes.
+  I18n.Changed.Connect(() => {
+    refreshToolbar()
+    bump()
+    scheduleDeferredRefresh()
   })
 
   // A popover belongs to the chat it was opened in. Switching chats closes it instead of

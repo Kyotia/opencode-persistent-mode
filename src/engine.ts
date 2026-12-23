@@ -1,4 +1,4 @@
-﻿import {
+import {
   DEFAULT_LIMITS,
   normalizeLimits,
   type Arm,
@@ -425,7 +425,7 @@ export class PersistentEngine {
     const sessionID = target.sessionID ?? null
     const state = sessionID ? this.states.get(sessionID) : undefined
     const limits = state ? state.limits : this.defaults
-    const snapshot = this.usageProvider ? await this.readUsage(refresh) : { at: 0, value: null, error: "OpenCode Go недоступен" }
+    const snapshot = this.usageProvider ? await this.readUsage(refresh) : { at: 0, value: null, error: "OpenCode Go unavailable" }
     const budgetSnap = this.budgetProvider ? await this.readBudgets(refresh) : { at: 0, value: null }
     const budgets = budgetSnap.value ?? []
     const providers = [...this.providerUsage.values()]
@@ -450,7 +450,7 @@ export class PersistentEngine {
     }
     if (snapshot.at > 0) result.fetchedAt = snapshot.at
     if (snapshot.error) result.error = snapshot.error
-    else if (!snapshot.value) result.error = "OpenCode Go не подключён"
+    else if (!snapshot.value) result.error = "OpenCode Go not connected"
     if (budgetSnap.error) result.budgetsError = budgetSnap.error
     return result
   }
@@ -807,7 +807,7 @@ export class PersistentEngine {
       await this.send(state, {
         id: `persistent:${sessionID}:${state.iteration}`,
         text: continuationText(state, state.iteration + 1),
-        description: `Persistent mode В· step ${state.iteration + 1}`,
+        description: `Persistent mode · step ${state.iteration + 1}`,
         kind: "continue",
       })
     })
@@ -974,7 +974,7 @@ export class PersistentEngine {
       await this.send(state, {
         id: `persistent:${sessionID}:resume:${now}:${state.iteration}`,
         text: resumeText(state),
-        description: "Persistent mode В· resumed",
+        description: "Persistent mode · resumed",
         kind: "resume",
       })
       return this.describe({ sessionID, directory: state.directory })
@@ -1057,8 +1057,8 @@ export class PersistentEngine {
       if (state.phase === "running") {
         await this.send(state, {
           id: `persistent:${state.sessionID}:goal:${now}`,
-          text: `Persistent mode вЂ” the user updated the goal. New goal: ${state.goal}${state.doneCriteria ? `\nCompletion criteria: ${state.doneCriteria}` : ""}\nIncorporate this into your work and continue.`,
-          description: "Persistent mode В· goal updated",
+          text: `Persistent mode — the user updated the goal. New goal: ${state.goal}${state.doneCriteria ? `\nCompletion criteria: ${state.doneCriteria}` : ""}\nIncorporate this into your work and continue.`,
+          description: "Persistent mode · goal updated",
           kind: "goal",
           delivery: "steer",
         })
@@ -1262,7 +1262,7 @@ export class PersistentEngine {
   }
 
   private async readUsage(force = false): Promise<{ at: number; value: GoUsageSnapshot | null; error?: string }> {
-    if (!this.usageProvider) return { at: 0, value: null, error: "OpenCode Go недоступен" }
+    if (!this.usageProvider) return { at: 0, value: null, error: "OpenCode Go unavailable" }
     const now = this.now()
     const cached = this.usageCache
     if (!force && cached) {
@@ -1274,11 +1274,11 @@ export class PersistentEngine {
     const run = (async () => {
       try {
         const value = await this.usageProvider!()
-        const next = { at: this.now(), value, error: value ? undefined : "OpenCode Go не подключён" }
+        const next = { at: this.now(), value, error: value ? undefined : "OpenCode Go not connected" }
         this.usageCache = next
         return next
       } catch (error) {
-        const next = { at: this.now(), value: previous, error: errorMessage(error) || "OpenCode Go недоступен" }
+        const next = { at: this.now(), value: previous, error: errorMessage(error) || "OpenCode Go unavailable" }
         this.usageCache = next
         return next
       } finally {
@@ -1306,7 +1306,7 @@ export class PersistentEngine {
         this.budgetCache = next
         return next
       } catch (error) {
-        const next = { at: this.now(), value: previous, error: errorMessage(error) || "Бюджеты Console недоступны" }
+        const next = { at: this.now(), value: previous, error: errorMessage(error) || "Console budgets unavailable" }
         this.budgetCache = next
         return next
       } finally {
@@ -1359,17 +1359,17 @@ export class PersistentEngine {
       const usage = snapshot.value
       if (usage) {
         const windows: Array<{ meter: GoMeter; label: string; limit: number }> = [
-          { meter: usage.rolling, label: "5-часовое окно", limit: limits.maxRollingPercent },
-          { meter: usage.weekly, label: "неделя", limit: limits.maxWeeklyPercent },
-          { meter: usage.monthly, label: "месяц", limit: limits.maxMonthlyPercent },
+          { meter: usage.rolling, label: "5-hour window", limit: limits.maxRollingPercent },
+          { meter: usage.weekly, label: "week", limit: limits.maxWeeklyPercent },
+          { meter: usage.monthly, label: "month", limit: limits.maxMonthlyPercent },
         ]
         for (const { meter, label, limit } of windows) {
           const percent = Math.round(Math.max(0, meter.percent) * 10) / 10
           if (meter.limited) {
-            return `OpenCode Go: лимит ${label} исчерпан (rate-limited, ${percent}%). Сброс ${formatReset(meter.resetsAt, now)}.`
+            return `OpenCode Go: ${label} limit reached (rate-limited, ${percent}%). Reset: ${formatReset(meter.resetsAt, now)}.`
           }
           if (limit > 0 && meter.percent >= limit) {
-            return `Достигнут порог остановки OpenCode Go (${label}: ${percent}% >= ${limit}%). Поднимите порог и включите ∞ заново.`
+            return `OpenCode Go stop threshold reached (${label}: ${percent}% >= ${limit}%). Raise the threshold and toggle ∞ off and on again.`
           }
         }
       }
@@ -1383,7 +1383,7 @@ export class PersistentEngine {
         if (spent === null) continue
         const percent = Math.round(Math.max(0, (spent / budget.limitUsd) * 100) * 10) / 10
         if (percent >= limits.maxBudgetPercent) {
-          return `Достигнут порог бюджета Console (${budget.name}: ${percent}% >= ${limits.maxBudgetPercent}%, $${spent.toFixed(2)} из $${budget.limitUsd.toFixed(2)}). Поднимите порог и включите ∞ заново.`
+          return `Console budget stop threshold reached (${budget.name}: ${percent}% >= ${limits.maxBudgetPercent}%, $${spent.toFixed(2)} of $${budget.limitUsd.toFixed(2)}). Raise the threshold and toggle ∞ off and on again.`
         }
       }
     }
@@ -1487,7 +1487,7 @@ export class PersistentEngine {
     await this.send(state, {
       id: `persistent:${state.sessionID}:${state.iteration}`,
       text: wakeText(state, manual),
-      description: manual ? "Persistent mode В· woken" : "Persistent mode В· check-in",
+      description: manual ? "Persistent mode · woken" : "Persistent mode · check-in",
       kind: "wake",
     })
   }
@@ -1549,7 +1549,7 @@ export class PersistentEngine {
     await this.send(state, {
       id: `persistent:${sessionID}:retry:${failure}:${state.lastContinuationAt ?? state.startedAt}:${Math.floor(now)}`,
       text: retryText(state, error),
-      description: "Persistent mode В· retry",
+      description: "Persistent mode · retry",
       kind: "retry",
     })
   }
@@ -1590,7 +1590,7 @@ export class PersistentEngine {
     await this.send(state, {
       id: `persistent:${sessionID}:${state.iteration}`,
       text: recoveryText(state),
-      description: "Persistent mode В· recovered",
+      description: "Persistent mode · recovered",
       kind: "recover",
     })
   }
@@ -1631,11 +1631,11 @@ function clampRestMinutes(value: number): number {
 }
 
 function formatReset(resetsAt: number, now: number): string {
-  if (!Number.isFinite(resetsAt) || resetsAt <= 0) return "время сброса неизвестно"
+  if (!Number.isFinite(resetsAt) || resetsAt <= 0) return "reset time unknown"
   const diff = resetsAt - now
-  if (diff <= 0) return "окно уже сбрасывается"
+  if (diff <= 0) return "window is already resetting"
   const totalMinutes = Math.ceil(diff / 60_000)
   const hours = Math.floor(totalMinutes / 60)
   const minutes = totalMinutes % 60
-  return hours > 0 ? `через ${hours}ч ${String(minutes).padStart(2, "0")}м` : `через ${minutes}м`
+  return hours > 0 ? `in ${hours}h ${String(minutes).padStart(2, "0")}m` : `in ${minutes}m`
 }

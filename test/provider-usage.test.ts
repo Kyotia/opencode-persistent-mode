@@ -46,8 +46,8 @@ describe("parseRateLimitHeaders", () => {
       "x-ratelimit-reset-tokens": "1h2m3s",
     })
     expect(parseRateLimitHeaders(headers, now)).toEqual([
-      { id: "requests", label: "Запросы", percent: 25, resetsAt: now + 360_000 },
-      { id: "tokens", label: "Токены", percent: 75, resetsAt: now + 3_723_000 },
+      { id: "requests", label: "Requests", percent: 25, resetsAt: now + 360_000 },
+      { id: "tokens", label: "Tokens", percent: 75, resetsAt: now + 3_723_000 },
     ])
   })
 
@@ -65,13 +65,13 @@ describe("parseRateLimitHeaders", () => {
     expect(parseRateLimitHeaders(headers, now)).toEqual([
       {
         id: "5h",
-        label: "5-часовое окно",
+        label: "5-hour window",
         percent: 42,
         resetsAt: Date.UTC(2026, 11, 24, 3, 0, 0),
       },
       {
         id: "week",
-        label: "Неделя",
+        label: "Week",
         percent: 80,
         resetsAt: Date.UTC(2026, 11, 30, 0, 0, 0),
       },
@@ -92,13 +92,13 @@ describe("parseRateLimitHeaders", () => {
     expect(windows).toEqual([
       {
         id: "requests",
-        label: "Запросы",
+        label: "Requests",
         percent: 25,
         resetsAt: Date.UTC(2026, 11, 24, 1, 0, 0),
       },
       {
         id: "tokens",
-        label: "Токены",
+        label: "Tokens",
         percent: 75,
         resetsAt: Date.UTC(2026, 11, 24, 1, 0, 0),
       },
@@ -116,7 +116,7 @@ describe("parseRateLimitHeaders", () => {
         }),
         now,
       ),
-    ).toEqual([{ id: "limit", label: "Лимит", percent: 0, resetsAt: 1_800_000_000_000 }])
+    ).toEqual([{ id: "limit", label: "Limit", percent: 0, resetsAt: 1_800_000_000_000 }])
 
     expect(
       parseRateLimitHeaders(
@@ -127,7 +127,7 @@ describe("parseRateLimitHeaders", () => {
         }),
         now,
       ),
-    ).toEqual([{ id: "requests", label: "Запросы", percent: 100, resetsAt: 0 }])
+    ).toEqual([{ id: "requests", label: "Requests", percent: 100, resetsAt: 0 }])
 
     expect(parseRateLimitHeaders(new Headers({ "x-ratelimit-limit-requests": "nope" }), now)).toEqual([])
     expect(parseRateLimitHeaders(new Headers(), now)).toEqual([])

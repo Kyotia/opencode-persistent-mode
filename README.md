@@ -13,6 +13,7 @@ Repository: [github.com/Kyotia/opencode-persistent-mode](https://github.com/Kyot
 - **∞ Persistent** button in the composer:
   - **left click** is a plain toggle: off → enable for this chat (the button turns purple), on → turn off immediately, with no goal card or confirmation dialogs;
   - **right click** opens **Limits & stop**: OpenCode Go percentages (5-hour window, week, month), reset times and stop thresholds.
+- **Language:** the GUI follows OpenCode's interface language (by default the system language). English is the default and fallback for any other language; Russian is shown when OpenCode uses the Russian interface. The plugin ships `locales/en.json` and `locales/ru.json`.
 - The right-click panel includes an **“Auto-approve access to other folders”** switch: while ∞ is active, OpenCode `external_directory` permission requests are allowed automatically for that session and its subagents so the loop is not blocked waiting for a click. Explicit `deny` rules and all other permissions (edit/bash/read, etc.) are unchanged. Off by default.
 - **Automatic detection for other providers:** the plugin reads model HTTP response headers (`x-ratelimit-*`, `anthropic-ratelimit-*`, unified 5h/7d) and shows used/remaining percentage meters for the provider. The friendly-name catalog covers 61 providers and plans (OpenAI, Anthropic, Google, OpenRouter, DeepSeek, xAI, Mistral, Groq, GitHub Copilot and more); a provider appears in the panel after its first response carrying such headers.
 - Persistent mode applies only to the chat where it was enabled. Enabling it while a turn is already running adopts the current prompt as the goal and steers the Persistent mode instruction into the in-flight turn.
@@ -139,7 +140,10 @@ src/provider-usage.ts catalog of 61 providers and rate-limit header parser
 src/prompt.ts       system prompt and synthetic message texts
 src/types.ts        types and default limits
 gui/init.ts         ∞ Persistent toggle and Limits & stop panel
+locales/en.json     English GUI catalog (default and fallback)
+locales/ru.json     Russian GUI catalog (used for the Russian interface)
 test/engine.test.ts engine tests
+test/i18n.test.ts   localization catalog parity and key coverage tests
 test/provider-usage.test.ts rate-limit header parsing and provider catalog tests
 test/plugin.test.ts plugin wiring smoke tests (hooks, RPC, context, steer/disable)
 ```
@@ -152,7 +156,7 @@ npm run check
 ```
 
 - `npm run typecheck` checks both the server and GUI TypeScript projects.
-- `npm test` runs 65 tests: state transitions, auto-continuation, Resting, enabling during an active turn, step/time/cost limits, OpenCode Go thresholds, Console budgets (global and per-model), external-folder auto-approval (only while ∞ is running, including subagents), rate-limit header parsing for 60+ providers and snapshot persistence, restart recovery, failures and backoff, plus plugin wiring smoke tests.
+- `npm test` runs 70 tests: state transitions, auto-continuation, Resting, enabling during an active turn, step/time/cost limits, OpenCode Go thresholds, Console budgets (global and per-model), external-folder auto-approval (only while ∞ is running, including subagents), rate-limit header parsing for 60+ providers and snapshot persistence, restart recovery, failures and backoff, GUI localization catalog parity/placeholder checks, plus plugin wiring smoke tests.
 - Manually verified: toggling ∞, steering on mid-run enable, auto-continuation after a turn ends, and stopping on a Go threshold with transition to `blocked` without auto-continuation.
 
 ## License

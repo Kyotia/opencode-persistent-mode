@@ -169,7 +169,7 @@ export function parseRateLimitHeaders(headers: HeaderReader, now = Date.now()): 
   if (fiveHour !== undefined) {
     push({
       id: "5h",
-      label: "5-часовое окно",
+      label: "5-hour window",
       percent: fiveHour,
       resetsAt: parseResetAt(headers.get("anthropic-ratelimit-unified-5h-reset"), now),
     })
@@ -177,7 +177,7 @@ export function parseRateLimitHeaders(headers: HeaderReader, now = Date.now()): 
   if (weekly !== undefined) {
     push({
       id: "week",
-      label: "Неделя",
+      label: "Week",
       percent: weekly,
       resetsAt: parseResetAt(headers.get("anthropic-ratelimit-unified-7d-reset"), now),
     })
@@ -185,14 +185,14 @@ export function parseRateLimitHeaders(headers: HeaderReader, now = Date.now()): 
 
   if (windows.length > 0) return windows
 
-  push(rateWindow(headers, "requests", "Запросы", "anthropic-ratelimit-requests-limit", "anthropic-ratelimit-requests-remaining", "anthropic-ratelimit-requests-reset", now))
-  push(rateWindow(headers, "tokens", "Токены", "anthropic-ratelimit-tokens-limit", "anthropic-ratelimit-tokens-remaining", "anthropic-ratelimit-tokens-reset", now))
-  push(rateWindow(headers, "input-tokens", "Входные токены", "anthropic-ratelimit-input-tokens-limit", "anthropic-ratelimit-input-tokens-remaining", "anthropic-ratelimit-input-tokens-reset", now))
-  push(rateWindow(headers, "output-tokens", "Выходные токены", "anthropic-ratelimit-output-tokens-limit", "anthropic-ratelimit-output-tokens-remaining", "anthropic-ratelimit-output-tokens-reset", now))
+  push(rateWindow(headers, "requests", "Requests", "anthropic-ratelimit-requests-limit", "anthropic-ratelimit-requests-remaining", "anthropic-ratelimit-requests-reset", now))
+  push(rateWindow(headers, "tokens", "Tokens", "anthropic-ratelimit-tokens-limit", "anthropic-ratelimit-tokens-remaining", "anthropic-ratelimit-tokens-reset", now))
+  push(rateWindow(headers, "input-tokens", "Input tokens", "anthropic-ratelimit-input-tokens-limit", "anthropic-ratelimit-input-tokens-remaining", "anthropic-ratelimit-input-tokens-reset", now))
+  push(rateWindow(headers, "output-tokens", "Output tokens", "anthropic-ratelimit-output-tokens-limit", "anthropic-ratelimit-output-tokens-remaining", "anthropic-ratelimit-output-tokens-reset", now))
 
-  push(rateWindow(headers, "requests", "Запросы", "x-ratelimit-limit-requests", "x-ratelimit-remaining-requests", "x-ratelimit-reset-requests", now))
-  push(rateWindow(headers, "tokens", "Токены", "x-ratelimit-limit-tokens", "x-ratelimit-remaining-tokens", "x-ratelimit-reset-tokens", now))
-  push(rateWindow(headers, "limit", "Лимит", "x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset", now))
+  push(rateWindow(headers, "requests", "Requests", "x-ratelimit-limit-requests", "x-ratelimit-remaining-requests", "x-ratelimit-reset-requests", now))
+  push(rateWindow(headers, "tokens", "Tokens", "x-ratelimit-limit-tokens", "x-ratelimit-remaining-tokens", "x-ratelimit-reset-tokens", now))
+  push(rateWindow(headers, "limit", "Limit", "x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset", now))
   return windows
 }
 

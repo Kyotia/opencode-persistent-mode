@@ -77,6 +77,9 @@ export interface ConsoleBudgetModel {
 export interface ConsoleBudget {
   id: string
   name: string
+  /** Translation key for generic budget names; `name` is the English fallback. */
+  nameKey?: string
+  nameParams?: Record<string, string | number>
   limitUsd: number
   spentUsd: number
   percent: number

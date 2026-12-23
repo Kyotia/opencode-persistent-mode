@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 import { DIR, FakeClock, FakeRuntime, MemoryStorage, SESSION, goUsage, makeHarness, makeUsage, meter, start } from "./harness.ts"
 import type { Harness } from "./harness.ts"
 
@@ -762,7 +762,7 @@ describe("Console budgets", () => {
       budgets: [
         {
           id: "b1",
-          name: "Все провайдеры",
+          name: "All providers",
           limitUsd: 100,
           spentUsd: 90,
           percent: 90,

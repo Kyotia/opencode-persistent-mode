@@ -208,17 +208,34 @@ export default Plugin.define({
             ...(modelSpent !== undefined ? { spentUsd: modelSpent } : {}),
           })
         }
-        let baseName = "Бюджет Console"
-        if (coversAll) baseName = "Все провайдеры"
-        else if (vendors.length > 0) baseName = vendors.join(", ")
-        else if (models.length > 0) {
+        let baseName = "Console budget"
+        let nameKey: string | undefined = "budget.name.console"
+        let nameParams: Record<string, string | number> | undefined
+        if (coversAll) {
+          baseName = "All providers"
+          nameKey = "budget.name.allProviders"
+        } else if (vendors.length > 0) {
+          baseName = vendors.join(", ")
+          nameKey = undefined
+        } else if (models.length > 0) {
           baseName =
             models
               .slice(0, 3)
               .map((model) => model.name)
               .join(", ") + (models.length > 3 ? ` +${models.length - 3}` : "")
-        } else if (picked) baseName = "Выбранные модели"
-        else if (inputPriceAtLeast !== undefined) baseName = `Модели от $${inputPriceAtLeast}/1M`
+          nameKey = undefined
+        } else if (picked) {
+          baseName = "Selected models"
+          nameKey = "budget.name.pickedModels"
+        } else if (inputPriceAtLeast !== undefined) {
+          baseName = `Models from $${inputPriceAtLeast}/1M`
+          nameKey = "budget.name.priceFrom"
+          nameParams = { price: inputPriceAtLeast }
+        }
+        const label = {
+          ...(nameKey ? { nameKey } : {}),
+          ...(nameParams ? { nameParams } : {}),
+        }
         const common = {
           resetsAt,
           perModel,
@@ -248,6 +265,7 @@ export default Plugin.define({
           result.push({
             id,
             name: baseName,
+            ...label,
             limitUsd,
             spentUsd,
             percent: (spentUsd / limitUsd) * 100,

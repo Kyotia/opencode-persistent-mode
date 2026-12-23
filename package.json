@@ -1,6 +1,6 @@
 {
   "name": "opencode-persistent-mode",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Persistent mode (∞) plugin for OpenCode Desktop: an autonomous, goal-driven loop with Resting, limits and budgets.",
   "type": "module",
   "license": "MIT",
@@ -29,7 +29,8 @@
     "rpc.ts",
     "plugin.toml",
     "src/",
-    "gui/"
+    "gui/",
+    "locales/"
   ],
   "engines": {
     "node": ">=22"
