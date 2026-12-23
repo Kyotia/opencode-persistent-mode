@@ -1,6 +1,6 @@
 # Persistent Mode (∞) for OpenCode Desktop
 
-[![License: No Sale](https://img.shields.io/badge/License-No--Sale-red.svg)](LICENSE)
+[![License: No Paid Resale](https://img.shields.io/badge/License-No--Paid--Resale-red.svg)](LICENSE)
 
 [Русская версия](README.ru.md)
 
@@ -8,12 +8,22 @@ An OpenCode Desktop plugin that adds an autonomous goal-driven loop: the agent k
 
 Repository: [github.com/Kyotia/opencode-persistent-mode](https://github.com/Kyotia/opencode-persistent-mode) · Author: [drize (Kyotia)](https://github.com/Kyotia)
 
+## Screenshots
+
+Composer button — left click toggles Persistent mode, right click opens **Limits & stop**:
+
+![Persistent mode composer button](docs/screenshots/composer-button.jpg)
+
+**Limits & stop** panel:
+
+![Limits & stop panel](docs/screenshots/limits-panel-en.png)
+
 ## Features
 
 - **∞ Persistent** button in the composer:
   - **left click** is a plain toggle: off → enable for this chat (the button turns purple), on → turn off immediately, with no goal card or confirmation dialogs;
   - **right click** opens **Limits & stop**: OpenCode Go percentages (5-hour window, week, month), reset times and stop thresholds.
-- **Language:** the GUI follows OpenCode's interface language (by default the system language). English is the default and fallback for any other language; Russian is shown when OpenCode uses the Russian interface. The plugin ships `locales/en.json` and `locales/ru.json`.
+- **Language:** the GUI follows OpenCode's interface language (by default the system language). English is the default and fallback for any other language; Russian is shown when OpenCode uses the Russian interface. The plugin ships `locales/en.json` and `locales/ru.json`. Set `locale: "en"` in options to force the panel to English regardless of the OpenCode interface language.
 - The right-click panel includes an **“Auto-approve access to other folders”** switch: while ∞ is active, OpenCode `external_directory` permission requests are allowed automatically for that session and its subagents so the loop is not blocked waiting for a click. Explicit `deny` rules and all other permissions (edit/bash/read, etc.) are unchanged. Off by default.
 - **Automatic detection for other providers:** the plugin reads model HTTP response headers (`x-ratelimit-*`, `anthropic-ratelimit-*`, unified 5h/7d) and shows used/remaining percentage meters for the provider. The friendly-name catalog covers 61 providers and plans (OpenAI, Anthropic, Google, OpenRouter, DeepSeek, xAI, Mistral, Groq, GitHub Copilot and more); a provider appears in the panel after its first response carrying such headers.
 - Persistent mode applies only to the chat where it was enabled. Enabling it while a turn is already running adopts the current prompt as the goal and steers the Persistent mode instruction into the in-flight turn.
@@ -26,7 +36,12 @@ Repository: [github.com/Kyotia/opencode-persistent-mode](https://github.com/Kyot
 
 - Tested with **OpenCode Desktop 2.6.7**, plugin contract **1.22**, `gui-experimental` GUI API and the `server-rpc` capability.
 - The plugin relies on experimental OpenCode plugin APIs, which may change between releases. Keep `@opencode/plugin` and `contract` in sync with OpenCode.
-- No telemetry. OpenCode Go and Console usage is read only from official OpenCode endpoints using the active OpenCode integration credential; the plugin does not store tokens.
+
+## Security & privacy
+
+- **No telemetry.** The plugin does not collect analytics, usage statistics, or personal data and does not send anything to the author.
+- **What it reads.** OpenCode Go limits (5-hour, week, month) and OpenCode Console budgets are read only from the official OpenCode endpoints using the credential of the active OpenCode integration; the plugin does not store tokens or credentials. Provider rate-limit meters are parsed locally from model HTTP response headers. Goals, plans, cached limits and settings live only in OpenCode's local plugin storage.
+- **Auto-approve external folders is off by default.** The “Auto-approve access to other folders” switch is opt-in and only upgrades `ask` to `allow` for `external_directory` requests while Persistent mode is actively running for that session and its subagents. Explicit `deny` rules and all other permissions (read/edit/bash/…) are untouched.
 
 ## Installation
 
@@ -124,14 +139,15 @@ Override defaults in `~/.config/opencode/opencode.json`:
         "maxWeeklyPercent": 90,
         "maxMonthlyPercent": 90,
         "maxBudgetPercent": 85,
-        "autoApproveExternal": false
+        "autoApproveExternal": false,
+        "locale": "auto"
       }
     }
   ]
 }
 ```
 
-Go thresholds changed from the right-click panel are stored in the plugin storage and take precedence over options. The auto-approve switch is stored in plugin storage as well; `autoApproveExternal: true` in options enables it by default until the switch is changed.
+Go thresholds changed from the right-click panel are stored in the plugin storage and take precedence over options. The auto-approve switch is stored in plugin storage as well; `autoApproveExternal: true` in options enables it by default until the switch is changed. `locale: "auto"` (default) follows the OpenCode interface language; `locale: "en"` forces the plugin panel to English.
 
 ## Layout
 
@@ -159,9 +175,9 @@ npm run check
 ```
 
 - `npm run typecheck` checks both the server and GUI TypeScript projects.
-- `npm test` runs 80 tests: state transitions, auto-continuation, Resting, enabling during an active turn, mandatory self-review rounds (`reviewRounds`, including disabling with `0`, multiple rounds and repeat-`done` bypass protection), step/time/cost limits, OpenCode Go thresholds, Console budgets (global and per-model), external-folder auto-approval (only while ∞ is running, including subagents), rate-limit header parsing for 60+ providers and snapshot persistence, restart recovery, failures and backoff, GUI localization catalog parity/placeholder checks, plus plugin wiring smoke tests.
+- `npm test` runs 81 tests: state transitions, auto-continuation, Resting, enabling during an active turn, mandatory self-review rounds (`reviewRounds`, including disabling with `0`, multiple rounds and repeat-`done` bypass protection), step/time/cost limits, OpenCode Go thresholds, Console budgets (global and per-model), external-folder auto-approval (only while ∞ is running, including subagents), rate-limit header parsing for 60+ providers and snapshot persistence, restart recovery, failures and backoff, GUI localization catalog parity/placeholder checks (including the embedded English catalog for the `locale` option), plus plugin wiring smoke tests.
 - Manually verified: toggling ∞, steering on mid-run enable, auto-continuation after a turn ends, and stopping on a Go threshold with transition to `blocked` without auto-continuation.
 
 ## License
 
-[Persistent Mode Plugin License (No Sale)](LICENSE) — free to use, modify and share, but selling, reselling, renting, licensing for a fee or otherwise offering the plugin (or modified versions) as a paid product or behind a paywall is prohibited. See [LICENSE](LICENSE) for the full terms.
+[Persistent Mode Plugin License (No Paid Resale)](LICENSE) — free to use, copy, modify, publish and distribute, including in commercial work and free projects, but selling, reselling, renting, licensing for a fee or republishing/redistributing the plugin (or modified versions) behind a paywall or as a paid product is prohibited. See [LICENSE](LICENSE) for the full terms and [CHANGELOG.md](CHANGELOG.md) for release notes.

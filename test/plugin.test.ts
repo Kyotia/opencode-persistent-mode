@@ -1,5 +1,5 @@
 // Persistent Mode: https://github.com/Kyotia/opencode-persistent-mode
-// License: Persistent Mode Plugin License (No Sale), see LICENSE.
+// License: Persistent Mode Plugin License (No Paid Resale), see LICENSE.
 
 import { afterEach, describe, expect, it } from "vitest"
 import plugin from "../index.ts"

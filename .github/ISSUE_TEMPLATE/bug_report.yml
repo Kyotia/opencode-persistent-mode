@@ -1,0 +1,63 @@
+name: Bug report
+description: Report a problem with Persistent Mode (∞) for OpenCode Desktop
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve Persistent Mode. Please do not paste tokens, API keys, passwords or other secrets.
+  - type: input
+    id: opencode-version
+    attributes:
+      label: OpenCode Desktop version
+      placeholder: "2.6.7"
+    validations:
+      required: true
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Plugin version or commit
+      placeholder: "0.3.0 / f575fb2"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: "Windows 11, macOS 15, Ubuntu 24.04"
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: Provider and model
+      placeholder: "OpenCode Go, Anthropic, OpenAI, ..."
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the actual behavior and any error message.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Enable ∞ Persistent
+        2. Send ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots or logs
+      description: Remove any personal information, paths and secrets before posting.
+      render: shell

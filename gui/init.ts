@@ -1,6 +1,6 @@
 // Persistent Mode GUI plugin
 // Repository: https://github.com/Kyotia/opencode-persistent-mode
-// License: Persistent Mode Plugin License (No Sale), see LICENSE.
+// License: Persistent Mode Plugin License (No Paid Resale), see LICENSE.
 import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
 import type {
@@ -52,6 +52,90 @@ const VIOLET_HOVER = "#6d28d9"
 const VIOLET_PRESS = "#5b21b6"
 const VIOLET_LIGHT = "#a78bfa"
 const USAGE_REFRESH_MS = 10_000
+
+// English catalog embedded for the `locale: "en"` option so the panel can be forced to
+// English even when the OpenCode interface language is different.
+const EN_MESSAGES: Readonly<Record<string, string>> = {
+  "app.name": "Persistent mode",
+  "phase.off": "Off",
+  "phase.armed": "Armed",
+  "phase.running": "Running",
+  "phase.running_permission": "Waiting for permission",
+  "phase.running_question": "Waiting for answer",
+  "phase.resting": "Resting",
+  "phase.waiting_user": "Waiting for user",
+  "phase.paused": "Paused",
+  "phase.blocked": "Stopped",
+  "phase.completed": "Done",
+  "time.hoursMinutes": "{{hours}}h {{minutes}}m",
+  "error.emptyResponse": "Empty server response",
+  "error.invalidState": "Server returned an unexpected state format",
+  "error.invalidUsage": "Server returned an unexpected limits format",
+  "error.goUnavailable": "OpenCode Go is unavailable",
+  "error.goNotConnected": "OpenCode Go is not connected",
+  "toolbar.help.active": "Persistent mode: {{status}}. Left click — turn off, right click — limits & stop",
+  "toolbar.help.inactive": "Persistent mode (∞): enable for this chat. Right click — limits & stop",
+  "toolbar.label.disable": "Turn off Persistent mode",
+  "toolbar.label.enable": "Turn on Persistent mode",
+  "toast.thresholdsSaveFailed": "Couldn't save thresholds: {{error}}",
+  "toast.thresholdReached": "Threshold reached — the agent has stopped.",
+  "toast.autoApproveFailed": "Couldn't toggle auto-approve: {{error}}",
+  "toast.thresholdsUpdated": "Stop thresholds updated.",
+  "toast.thresholdsInvalid": "Enter three numbers from 0 to 100: 5h, week, month.",
+  "toast.toggleFailed": "Couldn't toggle the mode: {{error}}",
+  "toast.disableFailed": "Couldn't turn off the mode: {{error}}",
+  "dialog.thresholds.title": "Stop thresholds",
+  "dialog.thresholds.body": "Three percentages separated by commas: 5-hour window, week, month. 0 disables a threshold. When reached, the agent stops and the current turn is interrupted.",
+  "dialog.thresholds.confirm": "Save",
+  "dialog.thresholds.cancel": "Cancel",
+  "panel.title": "Limits & stop",
+  "panel.refresh": "Refresh",
+  "panel.loading": "Fetching limits…",
+  "panel.goError.title": "Couldn't fetch OpenCode Go limits",
+  "panel.goError.body": "Stop thresholds are still saved and will apply as soon as OpenCode Go returns percentages. The local budget always works.",
+  "panel.goUnavailable.line1": "OpenCode Go is not connected or the workspace has no Go limits.",
+  "panel.goUnavailable.line2": "The local budget will keep stopping the agent by steps, time and cost.",
+  "panel.providers.title": "Providers · auto-detected",
+  "panel.providers.more": "…and {{count}} more",
+  "panel.autoApprove.title": "Auto-approve access to other folders",
+  "panel.autoApprove.description": "While ∞ is active, OpenCode requests for access to folders outside the project are approved automatically (including subagents). Explicit deny rules and other permissions are unchanged.",
+  "panel.thresholds.title": "Stop the agent when usage reaches",
+  "panel.thresholds.summary": "5h — {{rolling}} · week — {{weekly}} · month — {{monthly}}",
+  "panel.thresholds.custom": "Customize…",
+  "panel.footer": "The check runs on the server before every step and every 30 seconds, even when the OpenCode window is closed. When a threshold is reached, the agent stops and the current turn is interrupted. When the limit window resets, raise the threshold and toggle ∞ off and on again.",
+  "common.off": "Off",
+  "meter.resetIn": "resets in {{time}}",
+  "meter.resetSoon": "window resets soon",
+  "meter.resetUnknown": "reset time unknown",
+  "meter.threshold": "stops at {{percent}}%",
+  "meter.noThreshold": "no stop for this window",
+  "meter.noThresholdBudget": "no stop",
+  "badge.limitReached": "limit reached",
+  "badge.thresholdReached": "threshold reached",
+  "go.window.rolling": "5-hour window",
+  "go.window.weekly": "Week",
+  "go.window.monthly": "Month",
+  "provider.remaining": "{{percent}} remaining",
+  "budget.name.console": "Console budget",
+  "budget.name.allProviders": "All providers",
+  "budget.name.pickedModels": "Selected models",
+  "budget.name.priceFrom": "Models from ${{price}}/1M",
+  "provider.window.5h": "5-hour window",
+  "provider.window.week": "Week",
+  "provider.window.requests": "Requests",
+  "provider.window.tokens": "Tokens",
+  "provider.window.input-tokens": "Input tokens",
+  "provider.window.output-tokens": "Output tokens",
+  "provider.window.limit": "Limit",
+}
+
+function interpolateMessage(template: string, args?: Record<string, any>): string {
+  if (!args) return template
+  return template.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => {
+    const value = args[name]
+    return value === undefined || value === null ? "" : String(value)
+  })
+}
 
 function formatRemaining(ms: number, t: Translate): string {
   const total = Math.max(0, Math.ceil(ms / 1000))
@@ -224,7 +308,17 @@ export default plugin.defineWindow((ctx) => {
   const Toast = ctx.GetService("Toast")
   const Sessions = ctx.GetService("Sessions")
   const I18n = ctx.GetService("I18n")
-  const t: Translate = (key, args) => I18n.T(key, args)
+  const pluginOptions = ctx.options as Record<string, unknown>
+  const forceEnglish =
+    typeof pluginOptions.locale === "string" && pluginOptions.locale.toLowerCase().startsWith("en")
+  const t: Translate = forceEnglish
+    ? (key, args) => {
+        const template = EN_MESSAGES[key]
+        return template === undefined ? key : interpolateMessage(template, args)
+      }
+    : (key, args) => I18n.T(key, args)
+  const hasMessage = (key: string): boolean =>
+    forceEnglish ? Object.prototype.hasOwnProperty.call(EN_MESSAGES, key) : I18n.Has(key)
 
   const changed = ctx.CreateSignal()
   const cache = new Map<string, StateView>()
@@ -849,7 +943,7 @@ export default plugin.defineWindow((ctx) => {
           : t("meter.resetSoon")
         : ""
     const windowLabelKey = `provider.window.${window.id}`
-    const windowLabel = I18n.Has(windowLabelKey) ? t(windowLabelKey) : window.label
+    const windowLabel = hasMessage(windowLabelKey) ? t(windowLabelKey) : window.label
     return ui.col({ w: "full", gap: 4 }, [
       ui.row({ w: "full", align: "center", gap: 8 }, [
         ui.text(`${providerName} · ${windowLabel}`, {

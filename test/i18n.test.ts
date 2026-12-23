@@ -1,5 +1,5 @@
 // Persistent Mode: https://github.com/Kyotia/opencode-persistent-mode
-// License: Persistent Mode Plugin License (No Sale), see LICENSE.
+// License: Persistent Mode Plugin License (No Paid Resale), see LICENSE.
 
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
@@ -76,6 +76,15 @@ describe("GUI localization catalogs", () => {
     for (const source of sources) {
       const text = readFileSync(new URL(source, import.meta.url), "utf8")
       expect(/[\u0400-\u04FF]/.test(text), `${source} must not contain hardcoded Russian`).toBe(false)
+    }
+  })
+
+  it("embeds the English catalog used when the locale option forces English", () => {
+    const gui = readFileSync(new URL("../gui/init.ts", import.meta.url), "utf8")
+    expect(gui).toContain("ctx.options")
+    expect(gui).toMatch(/locale/)
+    for (const key of Object.keys(catalogs.en)) {
+      expect(gui, `en:${key}`).toContain(`${JSON.stringify(key)}:`)
     }
   })
 })
