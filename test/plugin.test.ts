@@ -1,0 +1,252 @@
+import { afterEach, describe, expect, it } from "vitest"
+import plugin from "../index.ts"
+
+const DIRECTORY = "C:\\workspace\\demo"
+
+interface SyntheticCall {
+  sessionID: string
+  id?: string | null
+  text: string
+  description?: string | null
+  delivery?: "steer" | "queue" | null
+}
+
+interface PluginTestHarness {
+  hooks: Map<string, (...args: any[]) => any>
+  permissionHooks: Map<string, (...args: any[]) => any>
+  parents: Map<string, string>
+  tools: Array<{ name: string; execute: (input: unknown, context: { sessionID: string }) => Promise<any> }>
+  rpc: Record<string, (input?: any) => Promise<any>>
+  syntheticCalls: SyntheticCall[]
+  interrupts: string[]
+  cleanup: () => Promise<void>
+}
+
+const cleanups: Array<() => Promise<void>> = []
+
+afterEach(async () => {
+  while (cleanups.length > 0) await cleanups.pop()!()
+})
+
+async function setupPlugin(): Promise<PluginTestHarness> {
+  const store = new Map<string, unknown>()
+  const hooks = new Map<string, (...args: any[]) => any>()
+  const permissionHooks = new Map<string, (...args: any[]) => any>()
+  const parents = new Map<string, string>()
+  const tools: PluginTestHarness["tools"] = []
+  const syntheticCalls: SyntheticCall[] = []
+  const interrupts: string[] = []
+  let rpc: PluginTestHarness["rpc"] = {}
+
+  const ctx = {
+    options: {},
+    location: { directory: DIRECTORY },
+    integration: {
+      connection: {
+        active: async () => null,
+        resolve: async () => null,
+      },
+    },
+    storage: {
+      get: async (key: string) => store.get(key),
+      set: async (key: string, value: unknown) => void store.set(key, value),
+      remove: async (key: string) => void store.delete(key),
+      scan: async ({ prefix }: { prefix: string }) => ({
+        entries: [...store.entries()]
+          .filter(([key]) => key.startsWith(prefix))
+          .map(([key, value]) => ({ key, value })),
+      }),
+    },
+    session: {
+      synthetic: async (input: SyntheticCall) => {
+        syntheticCalls.push({ ...input })
+      },
+      interrupt: async (sessionID: string) => {
+        interrupts.push(sessionID)
+      },
+      get: async (input?: { sessionID?: string }) => ({
+        cost: 0,
+        model: { id: "test-model", providerID: "test-provider" },
+        ...(parents.has(input?.sessionID ?? "") ? { parentID: parents.get(input?.sessionID ?? "") } : {}),
+      }),
+      context: async () => [{ type: "user", text: "Finish the migration" }],
+      hook: async (name: string, handler: (...args: any[]) => any) => {
+        hooks.set(name, handler)
+        return { dispose: async () => {} }
+      },
+    },
+    permission: {
+      hook: async (name: string, handler: (...args: any[]) => any) => {
+        permissionHooks.set(name, handler)
+        return { dispose: async () => {} }
+      },
+    },
+    tool: {
+      transform: async (fn: (editor: { add: (tool: PluginTestHarness["tools"][number]) => void }) => void) => {
+        fn({
+          add: (tool) => tools.push(tool),
+        })
+        return { dispose: async () => {} }
+      },
+    },
+    rpc: {
+      register: async (_definition: unknown, methods: PluginTestHarness["rpc"]) => {
+        rpc = methods
+        return {
+          events: { emit: async () => {} },
+          dispose: async () => {},
+        }
+      },
+    },
+    event: {
+      subscribe: async function* () {},
+    },
+  }
+
+  const dispose = await plugin.setup(ctx as any)
+  const cleanup = async () => {
+    if (typeof dispose === "function") await dispose()
+  }
+  cleanups.push(cleanup)
+  return { hooks, permissionHooks, parents, tools, rpc, syntheticCalls, interrupts, cleanup }
+}
+
+function contextEvent(sessionID: string) {
+  return {
+    sessionID,
+    model: { id: "test-model", providerID: "test-provider" },
+    system: [] as Array<{ type: string; text: string }>,
+    tools: {
+      persistent: { description: "persistent", input: {} },
+      read: { description: "read", input: {} },
+    } as Record<string, unknown>,
+  }
+}
+
+describe("plugin wiring", () => {
+  it("registers hooks, the persistent tool and the compact RPC surface", async () => {
+    const h = await setupPlugin()
+    expect([...h.hooks.keys()].sort()).toEqual(["context", "experimental.idle", "http.response", "prompt"])
+    expect([...h.permissionHooks.keys()]).toEqual(["evaluate"])
+    expect(h.tools.map((tool) => tool.name)).toEqual(["persistent"])
+    expect(Object.keys(h.rpc).sort()).toEqual([
+      "disable",
+      "list",
+      "setAutoApproveExternal",
+      "setLimits",
+      "setThresholds",
+      "state",
+      "toggle",
+      "usage",
+    ])
+  })
+
+  it("injects the active system prompt and gates the persistent tool by mode", async () => {
+    const h = await setupPlugin()
+    const sessionID = "ses_test_off"
+    const offEvent = contextEvent(sessionID)
+    await h.hooks.get("context")!(offEvent)
+    expect(offEvent.system).toHaveLength(0)
+    expect("persistent" in offEvent.tools).toBe(false)
+    expect("read" in offEvent.tools).toBe(true)
+
+    await h.rpc.toggle({ sessionID: null, directory: DIRECTORY })
+    await h.hooks.get("prompt")!({ sessionID, prompt: { text: "Ship the fix" } })
+    const state = await h.rpc.state({ sessionID, directory: DIRECTORY })
+    expect(state.phase).toBe("running")
+    expect(state.goal).toBe("Ship the fix")
+
+    const activeEvent = contextEvent(sessionID)
+    await h.hooks.get("context")!(activeEvent)
+    expect(activeEvent.system).toHaveLength(1)
+    const prompt = activeEvent.system[0]!.text
+    expect(prompt).toContain("Persistent mode (active)")
+    expect(prompt).toContain("Ship the fix")
+    expect(prompt).toMatch(/automatically continue/i)
+    expect("persistent" in activeEvent.tools).toBe(true)
+  })
+
+  it("applies enabling during a busy turn via steer and disables without interrupting", async () => {
+    const h = await setupPlugin()
+    const sessionID = "ses_test_busy"
+    const started = await h.rpc.toggle({ sessionID, directory: DIRECTORY, busy: true })
+    expect(started.phase).toBe("running")
+    expect(started.goal).toBe("Finish the migration")
+    expect(h.syntheticCalls).toHaveLength(1)
+    expect(h.syntheticCalls[0]?.delivery).toBe("steer")
+    expect(h.syntheticCalls[0]?.text).toContain("Finish the migration")
+
+    const disabled = await h.rpc.disable({ sessionID })
+    expect(disabled.phase).toBe("off")
+    expect(h.interrupts).toEqual([])
+    expect((await h.rpc.state({ sessionID, directory: DIRECTORY })).phase).toBe("off")
+  })
+
+  it("records provider rate-limit headers from model responses for the usage panel", async () => {
+    const h = await setupPlugin()
+    const httpResponse = h.hooks.get("http.response")!
+    await httpResponse({
+      sessionID: "ses_headers",
+      agent: "build",
+      model: { id: "gpt-test", providerID: "openai" },
+      kind: "primary",
+      request: new Request("https://api.openai.com/v1/responses"),
+      response: new Response("{}", {
+        headers: {
+          "x-ratelimit-limit-requests": "100",
+          "x-ratelimit-remaining-requests": "25",
+          "x-ratelimit-reset-requests": "6m0s",
+        },
+      }),
+    })
+    const usage = await h.rpc.usage({ sessionID: null, directory: DIRECTORY, refresh: false })
+    expect(usage.providers).toHaveLength(1)
+    expect(usage.providers[0].providerID).toBe("openai")
+    expect(usage.providers[0].name).toBe("OpenAI")
+    expect(usage.providers[0].windows[0]).toMatchObject({ id: "requests", percent: 75 })
+  })
+
+  it("auto-approves external folder access only for running persistent sessions when enabled", async () => {
+    const h = await setupPlugin()
+    const evaluate = h.permissionHooks.get("evaluate")!
+    const sessionID = "ses_auto"
+    const event = (id: string, action = "external_directory", effect = "ask") => ({
+      sessionID: id,
+      action,
+      resources: ["C:\\other-folder\\*"],
+      effect,
+    })
+
+    await h.rpc.toggle({ sessionID: null, directory: DIRECTORY })
+    await h.hooks.get("prompt")!({ sessionID, prompt: { text: "Work across folders" } })
+
+    const off = event(sessionID)
+    await evaluate(off)
+    expect(off.effect).toBe("ask")
+
+    const set = await h.rpc.setAutoApproveExternal({ enabled: true })
+    expect(set.autoApproveExternal).toBe(true)
+
+    const on = event(sessionID)
+    await evaluate(on)
+    expect(on.effect).toBe("allow")
+
+    const otherAction = event(sessionID, "read")
+    await evaluate(otherAction)
+    expect(otherAction.effect).toBe("ask")
+
+    const denied = event(sessionID, "external_directory", "deny")
+    await evaluate(denied)
+    expect(denied.effect).toBe("deny")
+
+    h.parents.set("ses_child", sessionID)
+    const child = event("ses_child")
+    await evaluate(child)
+    expect(child.effect).toBe("allow")
+
+    await h.rpc.disable({ sessionID })
+    const afterDisable = event(sessionID)
+    await evaluate(afterDisable)
+    expect(afterDisable.effect).toBe("ask")
+  })
+})
