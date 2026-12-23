@@ -5,11 +5,6 @@
   "type": "module",
   "license": "MIT",
   "author": "drize (https://github.com/Kyotia)",
-  "contributors": [
-    {
-      "name": "DeepSeek"
-    }
-  ],
   "homepage": "https://github.com/Kyotia/opencode-persistent-mode#readme",
   "repository": {
     "type": "git",

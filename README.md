@@ -6,7 +6,7 @@
 
 An OpenCode Desktop plugin that adds an autonomous goal-driven loop: the agent keeps taking verified steps after a turn ends, tracks its goal, plan and progress, can rest without spending tokens, and stops when the goal is done or a limit is reached.
 
-Repository: [github.com/Kyotia/opencode-persistent-mode](https://github.com/Kyotia/opencode-persistent-mode) · Author: [drize (Kyotia)](https://github.com/Kyotia) · Contributors: DeepSeek
+Repository: [github.com/Kyotia/opencode-persistent-mode](https://github.com/Kyotia/opencode-persistent-mode) · Author: [drize (Kyotia)](https://github.com/Kyotia)
 
 ## Features
 
