@@ -81,28 +81,28 @@ const EN_MESSAGES: Readonly<Record<string, string>> = {
   "toast.thresholdReached": "Threshold reached — the agent has stopped.",
   "toast.autoApproveFailed": "Couldn't toggle auto-approve: {{error}}",
   "toast.thresholdsUpdated": "Stop thresholds updated.",
-  "toast.thresholdsInvalid": "Enter three numbers from 0 to 100: 5h, week, month.",
+  "toast.thresholdsInvalid": "Enter four numbers from 0 to 100: 5h, week, month, providers.",
   "toast.toggleFailed": "Couldn't toggle the mode: {{error}}",
   "toast.disableFailed": "Couldn't turn off the mode: {{error}}",
   "dialog.thresholds.title": "Stop thresholds",
-  "dialog.thresholds.body": "Three percentages separated by commas: 5-hour window, week, month. 0 disables a threshold. When reached, the agent stops and the current turn is interrupted.",
+  "dialog.thresholds.body": "Four percentages separated by commas: 5-hour window, week, month, providers. 0 disables a threshold. When reached, the agent stops and the current turn is interrupted.",
   "dialog.thresholds.confirm": "Save",
   "dialog.thresholds.cancel": "Cancel",
   "panel.title": "Limits & stop",
   "panel.refresh": "Refresh",
   "panel.loading": "Fetching limits…",
   "panel.goError.title": "Couldn't fetch OpenCode Go limits",
-  "panel.goError.body": "Stop thresholds are still saved and will apply as soon as OpenCode Go returns percentages. The local budget always works.",
+  "panel.goError.body": "Stop thresholds are still saved and will apply as soon as limits are available. Provider meters and local budgets keep working without OpenCode Go.",
   "panel.goUnavailable.line1": "OpenCode Go is not connected or the workspace has no Go limits.",
-  "panel.goUnavailable.line2": "The local budget will keep stopping the agent by steps, time and cost.",
+  "panel.goUnavailable.line2": "Provider limits (auto-detected from response headers) and local budgets still stop the agent.",
   "panel.providers.title": "Providers · auto-detected",
   "panel.providers.more": "…and {{count}} more",
   "panel.autoApprove.title": "Auto-approve access to other folders",
   "panel.autoApprove.description": "While ∞ is active, OpenCode requests for access to folders outside the project are approved automatically (including subagents). Explicit deny rules and other permissions are unchanged.",
   "panel.thresholds.title": "Stop the agent when usage reaches",
-  "panel.thresholds.summary": "5h — {{rolling}} · week — {{weekly}} · month — {{monthly}}",
+  "panel.thresholds.summary": "5h — {{rolling}} · week — {{weekly}} · month — {{monthly}} · providers — {{providers}}",
   "panel.thresholds.custom": "Customize…",
-  "panel.footer": "The check runs on the server before every step and every 30 seconds, even when the OpenCode window is closed. When a threshold is reached, the agent stops and the current turn is interrupted. When the limit window resets, raise the threshold and toggle ∞ off and on again.",
+  "panel.footer": "The check runs on the server before every step and every 30 seconds, even when the OpenCode window is closed. When a threshold or a provider rate limit is reached, the agent stops and the current turn is interrupted. When the limit window resets, raise the threshold and toggle ∞ off and on again.",
   "common.off": "Off",
   "meter.resetIn": "resets in {{time}}",
   "meter.resetSoon": "window resets soon",
@@ -122,6 +122,7 @@ const EN_MESSAGES: Readonly<Record<string, string>> = {
   "budget.name.priceFrom": "Models from ${{price}}/1M",
   "provider.window.5h": "5-hour window",
   "provider.window.week": "Week",
+  "provider.window.rate-limit": "Rate limit",
   "provider.window.requests": "Requests",
   "provider.window.tokens": "Tokens",
   "provider.window.input-tokens": "Input tokens",
@@ -135,6 +136,23 @@ function interpolateMessage(template: string, args?: Record<string, any>): strin
     const value = args[name]
     return value === undefined || value === null ? "" : String(value)
   })
+}
+
+function safeService<T>(ctx: any, name: string, fallback: T): T {
+  try {
+    const service = typeof ctx?.GetService === "function" ? ctx.GetService(name) : undefined
+    return service ?? fallback
+  } catch {
+    return fallback
+  }
+}
+
+function safeConnect(signal: any, handler: (...args: any[]) => void): void {
+  try {
+    if (signal && typeof signal.Connect === "function") signal.Connect(handler)
+  } catch {
+    // Optional host signals may be renamed or removed in future OpenCode releases.
+  }
 }
 
 function formatRemaining(ms: number, t: Translate): string {
@@ -302,25 +320,86 @@ function budgetLabel(budget: ConsoleBudget, t: Translate): string {
 }
 
 export default plugin.defineWindow((ctx) => {
-  const Server = ctx.GetService("Server")
-  const Popover = ctx.GetService("Popover")
-  const Dialog = ctx.GetService("Dialog")
-  const Toast = ctx.GetService("Toast")
-  const Sessions = ctx.GetService("Sessions")
-  const I18n = ctx.GetService("I18n")
-  const pluginOptions = ctx.options as Record<string, unknown>
+  const englishT: Translate = (key, args) => {
+    const template = EN_MESSAGES[key]
+    return template === undefined ? key : interpolateMessage(template, args)
+  }
+  const englishHas = (key: string): boolean => Object.prototype.hasOwnProperty.call(EN_MESSAGES, key)
+  const noopSignal = { Connect: () => ({ dispose() {} }) }
+  const fallbackI18n = {
+    T: englishT,
+    Has: englishHas,
+    Locale: () => ({ id: "en" }),
+    Changed: noopSignal,
+  }
+  const Server = safeService<any>(ctx, "Server", {
+    RpcAsync: async () => ({ ok: false, status: 503, error: "OpenCode server API is unavailable", json: null }),
+    OnEvent: () => noopSignal,
+    Connected: noopSignal,
+  })
+  const Popover = safeService<any>(ctx, "Popover", {
+    Open() {},
+    Close() {},
+    IsOpen() {
+      return false
+    },
+  })
+  const Dialog = safeService<any>(ctx, "Dialog", { PromptAsync: async () => null })
+  const Toast = safeService<any>(ctx, "Toast", { Error() {}, Info() {}, Success() {} })
+  const Sessions = safeService<any>(ctx, "Sessions", {
+    Get() {
+      return undefined
+    },
+    Changed: noopSignal,
+    RoutedChanged: noopSignal,
+  })
+  const I18n = safeService<any>(ctx, "I18n", fallbackI18n)
+  const pluginOptions = (ctx.options && typeof ctx.options === "object" ? ctx.options : {}) as Record<string, unknown>
   const forceEnglish =
     typeof pluginOptions.locale === "string" && pluginOptions.locale.toLowerCase().startsWith("en")
   const t: Translate = forceEnglish
-    ? (key, args) => {
-        const template = EN_MESSAGES[key]
-        return template === undefined ? key : interpolateMessage(template, args)
+    ? englishT
+    : (key, args) => {
+        try {
+          return I18n.T(key, args)
+        } catch {
+          return englishT(key, args)
+        }
       }
-    : (key, args) => I18n.T(key, args)
-  const hasMessage = (key: string): boolean =>
-    forceEnglish ? Object.prototype.hasOwnProperty.call(EN_MESSAGES, key) : I18n.Has(key)
+  const hasMessage = (key: string): boolean => {
+    if (forceEnglish) return englishHas(key)
+    try {
+      return I18n.Has(key)
+    } catch {
+      return englishHas(key)
+    }
+  }
+  const addSlot = (config: any): any => {
+    try {
+      return typeof ctx.AddSlot === "function" ? ctx.AddSlot(config) : null
+    } catch {
+      return null
+    }
+  }
+  const addPopover = (config: any): any => {
+    try {
+      return typeof ctx.AddPopover === "function" ? ctx.AddPopover(config) : null
+    } catch {
+      return null
+    }
+  }
+  const connectServerEvent = (prefix: string, handler: (event: any) => void): void => {
+    try {
+      safeConnect(Server.OnEvent?.(prefix), handler)
+    } catch {
+      // Event filtering may change between OpenCode versions.
+    }
+  }
 
-  const changed = ctx.CreateSignal()
+  const changed =
+    typeof (ctx as any).CreateSignal === "function"
+      ? ctx.CreateSignal()
+      : { Fire() {}, Version: () => 0 }
   const cache = new Map<string, StateView>()
   const cachedAt = new Map<string, number>()
   const stateEpoch = new Map<string, number>()
@@ -414,6 +493,7 @@ export default plugin.defineWindow((ctx) => {
       maxWeeklyPercent: 90,
       maxMonthlyPercent: 90,
       maxBudgetPercent: 85,
+      maxProviderPercent: 90,
     }
   }
 
@@ -466,7 +546,7 @@ export default plugin.defineWindow((ctx) => {
   ): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
     try {
       const options = directory ? { directory } : undefined
-      const res = await Server.RpcAsync<any>(RPC_ID, method, input, options)
+      const res: any = await Server.RpcAsync(RPC_ID, method, input, options)
       if (!res.ok) {
         let message = res.error || `HTTP ${res.status}`
         const body = res.json
@@ -613,7 +693,13 @@ export default plugin.defineWindow((ctx) => {
 
   async function applyThresholds(
     target: Target,
-    patch: { maxRollingPercent?: number; maxWeeklyPercent?: number; maxMonthlyPercent?: number; maxBudgetPercent?: number },
+    patch: {
+      maxRollingPercent?: number
+      maxWeeklyPercent?: number
+      maxMonthlyPercent?: number
+      maxBudgetPercent?: number
+      maxProviderPercent?: number
+    },
   ): Promise<void> {
     const previous = cache.get(target.key)?.phase
     const res = await rpc<unknown>(
@@ -670,23 +756,26 @@ export default plugin.defineWindow((ctx) => {
   async function thresholdsAction(target: Target): Promise<void> {
     const limits = usageCache.get(target.key)?.limits ?? cache.get(target.key)?.limits
     const initial = limits
-      ? `${limits.maxRollingPercent}, ${limits.maxWeeklyPercent}, ${limits.maxMonthlyPercent}`
-      : "85, 90, 90"
+      ? `${limits.maxRollingPercent}, ${limits.maxWeeklyPercent}, ${limits.maxMonthlyPercent}, ${limits.maxProviderPercent ?? 90}`
+      : "85, 90, 90, 90"
     const raw = await Dialog.PromptAsync({
       title: t("dialog.thresholds.title"),
       body: t("dialog.thresholds.body"),
       initial,
-      placeholder: "85, 90, 90",
+      placeholder: "85, 90, 90, 90",
       confirmLabel: t("dialog.thresholds.confirm"),
       cancelLabel: t("dialog.thresholds.cancel"),
     })
     if (raw == null) return
-    const parts = raw
+    const parts: number[] = String(raw)
       .split(/[,;\s]+/)
-      .map((part) => part.trim())
+      .map((part: string) => part.trim())
       .filter(Boolean)
-      .map((part) => Number(part.replace(",", ".")))
-    if (parts.length !== 3 || parts.some((value) => !Number.isFinite(value) || value < 0 || value > 100)) {
+      .map((part: string) => Number(part.replace(",", ".")))
+    if (
+      (parts.length !== 3 && parts.length !== 4) ||
+      parts.some((value: number) => !Number.isFinite(value) || value < 0 || value > 100)
+    ) {
       toastError(t("toast.thresholdsInvalid"))
       return
     }
@@ -694,6 +783,7 @@ export default plugin.defineWindow((ctx) => {
       maxRollingPercent: parts[0]!,
       maxWeeklyPercent: parts[1]!,
       maxMonthlyPercent: parts[2]!,
+      ...(parts.length === 4 ? { maxProviderPercent: parts[3]! } : {}),
     })
     Toast.Success(t("app.name"), t("toast.thresholdsUpdated"))
   }
@@ -763,11 +853,11 @@ export default plugin.defineWindow((ctx) => {
 
   // ---- toolbar: purple ∞ button beside Max -----------------------------
 
-  toolbarContribution = ctx.AddSlot({
+  toolbarContribution = addSlot({
     id: "toolbar",
     at: "composer.toolbar",
     order: 1,
-    render: (view, props) => {
+    render: (view: any, props: any) => {
       const target = targetOf(props.sessionId, props.directory)
       remember(target)
       return view.Memo(`${TOOLBAR_KEY}:${target.key}`, `${changed.Version()}:${target.key}`, () => {
@@ -820,18 +910,18 @@ export default plugin.defineWindow((ctx) => {
   // ---- right-click popover: Go usage percentages and stop thresholds --
 
   // Empty helper popover used only to force a composer frame on a left click.
-  ctx.AddPopover({
+  addPopover({
     id: REFRESH_ID,
     title: t("app.name"),
     width: 1,
     render: () => null,
   })
 
-  ctx.AddPopover({
+  addPopover({
     id: USAGE_PANEL_ID,
     title: t("panel.title"),
     width: 400,
-    render: (view, props) => {
+    render: (view: any, props: any) => {
       const data = props.data as Target | undefined
       if (!data || !data.key) return null
       const target = targetOf(data.sessionID, data.directory)
@@ -931,11 +1021,17 @@ export default plugin.defineWindow((ctx) => {
     ])
   }
 
-  function providerMeterBlock(providerName: string, window: ProviderUsageWindow, now: number): UiNode {
+  function providerMeterBlock(
+    providerName: string,
+    window: ProviderUsageWindow,
+    threshold: number,
+    now: number,
+  ): UiNode {
     const percent = Math.max(0, Math.min(100, Number.isFinite(window.percent) ? window.percent : 0))
     const remaining = Math.max(0, 100 - percent)
-    const reached = percent >= 95
-    const tone = reached ? "warning" : "accent"
+    const limited = window.limited === true
+    const reached = limited || (threshold > 0 && percent >= threshold)
+    const tone = limited ? "danger" : reached ? "warning" : "accent"
     const reset =
       window.resetsAt > 0
         ? window.resetsAt > now
@@ -944,6 +1040,7 @@ export default plugin.defineWindow((ctx) => {
         : ""
     const windowLabelKey = `provider.window.${window.id}`
     const windowLabel = hasMessage(windowLabelKey) ? t(windowLabelKey) : window.label
+    const thresholdText = threshold > 0 ? t("meter.threshold", { percent: threshold }) : t("meter.noThreshold")
     return ui.col({ w: "full", gap: 4 }, [
       ui.row({ w: "full", align: "center", gap: 8 }, [
         ui.text(`${providerName} · ${windowLabel}`, {
@@ -954,10 +1051,15 @@ export default plugin.defineWindow((ctx) => {
           truncate: true,
           noWrap: true,
         }),
+        ...(limited
+          ? [ui.badge({ text: t("badge.limitReached"), variant: "danger" as BadgeVariant })]
+          : reached
+            ? [ui.badge({ text: t("badge.thresholdReached"), variant: "warning" as BadgeVariant })]
+            : []),
         ui.text(formatPercent(percent), {
           size: 14,
           weight: "bold",
-          color: reached ? "status-warning" : "text-strong",
+          color: reached ? (limited ? "status-danger" : "status-warning") : "text-strong",
           tabular: true,
           noWrap: true,
         }),
@@ -966,11 +1068,16 @@ export default plugin.defineWindow((ctx) => {
       ui.row({ w: "full", gap: 6, wrap: true, align: "center" }, [
         ui.text(t("provider.remaining", { percent: formatPercent(remaining) }), {
           size: 12,
-          color: reached ? "status-warning" : "text-weak",
+          color: reached ? (limited ? "status-danger" : "status-warning") : "text-weak",
         }),
         ...(reset
           ? [ui.text("·", { size: 12, color: "text-weaker" }), ui.text(reset, { size: 12, color: "text-weaker" })]
           : []),
+        ui.text("·", { size: 12, color: "text-weaker" }),
+        ui.text(thresholdText, {
+          size: 12,
+          color: reached ? (limited ? "status-danger" : "status-warning") : "text-weak",
+        }),
       ]),
     ])
   }
@@ -980,9 +1087,20 @@ export default plugin.defineWindow((ctx) => {
     const rawError = usageError.get(target.key) ?? usage?.error
     const error = rawError ? localizeUsageError(rawError, t) : undefined
     const state = cache.get(target.key)
-    const limits: Pick<Limits, "maxRollingPercent" | "maxWeeklyPercent" | "maxMonthlyPercent" | "maxBudgetPercent"> =
-      usage?.limits ??
-      state?.limits ?? { maxRollingPercent: 85, maxWeeklyPercent: 90, maxMonthlyPercent: 90, maxBudgetPercent: 85 }
+    const limits: Pick<
+      Limits,
+      "maxRollingPercent" | "maxWeeklyPercent" | "maxMonthlyPercent" | "maxBudgetPercent" | "maxProviderPercent"
+    > = usage?.limits ??
+      state?.limits ?? {
+        maxRollingPercent: 85,
+        maxWeeklyPercent: 90,
+        maxMonthlyPercent: 90,
+        maxBudgetPercent: 85,
+        maxProviderPercent: 90,
+      }
+    const budgets = usage?.budgets ?? []
+    const providers = usage?.providers ?? []
+    const showError = !!error && !usage?.go && budgets.length === 0 && providers.length === 0
     const now = Date.now()
     const rows: UiNode[] = []
 
@@ -1013,7 +1131,7 @@ export default plugin.defineWindow((ctx) => {
       )
     }
 
-    if (error) {
+    if (showError) {
       rows.push(
         ui.frame({ direction: "col", w: "full", gap: 3, px: 10, py: 8, fill: "status-warning-bg", radius: 6 }, [
           ui.text(t("panel.goError.title"), { size: 12, weight: "semibold", color: "status-warning" }),
@@ -1047,24 +1165,25 @@ export default plugin.defineWindow((ctx) => {
 
     // Console budgets (if the workspace has them) are discovered automatically and
     // displayed in the same percentage-only style as the Go meters.
-    if (usage?.budgets && usage.budgets.length > 0) {
+    if (budgets.length > 0) {
       rows.push(ui.divider({}))
       rows.push(
-        ui.col({ w: "full", gap: 10 }, usage.budgets.slice(0, 8).map((budget) =>
+        ui.col({ w: "full", gap: 10 }, budgets.slice(0, 8).map((budget) =>
           consoleBudgetBlock(budget, limits?.maxBudgetPercent ?? 85, now),
         )),
       )
     }
 
     // Auto-discovered provider limits from response headers (x-ratelimit-*, Anthropic unified...).
-    const providers = usage?.providers ?? []
     if (providers.length > 0) {
       rows.push(ui.divider({}))
       rows.push(ui.text(t("panel.providers.title"), { size: 11, weight: "semibold", color: "text-weaker" }))
       const providerNodes: UiNode[] = []
       for (const provider of providers.slice(0, 6)) {
         const windows = [...provider.windows].sort((a, b) => b.percent - a.percent).slice(0, 2)
-        for (const window of windows) providerNodes.push(providerMeterBlock(provider.name, window, now))
+        for (const window of windows) {
+          providerNodes.push(providerMeterBlock(provider.name, window, limits?.maxProviderPercent ?? 90, now))
+        }
       }
       rows.push(ui.col({ w: "full", gap: 10 }, providerNodes))
       if (providers.length > 6) {
@@ -1105,6 +1224,7 @@ export default plugin.defineWindow((ctx) => {
     const rollingLimit = limits?.maxRollingPercent ?? 0
     const weeklyLimit = limits?.maxWeeklyPercent ?? 0
     const monthlyLimit = limits?.maxMonthlyPercent ?? 0
+    const providerLimit = limits?.maxProviderPercent ?? 90
     if (limits) {
       const off = t("common.off")
       const thresholdValue = (value: number): string => (value > 0 ? `${value}%` : off)
@@ -1116,6 +1236,7 @@ export default plugin.defineWindow((ctx) => {
               rolling: thresholdValue(rollingLimit),
               weekly: thresholdValue(weeklyLimit),
               monthly: thresholdValue(monthlyLimit),
+              providers: thresholdValue(providerLimit),
             }),
             { size: 13, color: "text-strong" },
           ),
@@ -1125,7 +1246,10 @@ export default plugin.defineWindow((ctx) => {
         ui.row({ w: "full", gap: 6, wrap: true, align: "center" }, [
           ...[70, 80, 85, 90, 0].map((value) => {
             const selected =
-              rollingLimit === value && weeklyLimit === value && monthlyLimit === value
+              rollingLimit === value &&
+              weeklyLimit === value &&
+              monthlyLimit === value &&
+              providerLimit === value
             return ui.button({
               text: value === 0 ? off : `${value}%`,
               size: "small",
@@ -1135,6 +1259,7 @@ export default plugin.defineWindow((ctx) => {
                   maxRollingPercent: value,
                   maxWeeklyPercent: value,
                   maxMonthlyPercent: value,
+                  maxProviderPercent: value,
                 }),
               ),
             })
@@ -1158,7 +1283,7 @@ export default plugin.defineWindow((ctx) => {
 
   // ---- live updates ----------------------------------------------------
 
-  Server.OnEvent("rpc.persistent").Connect((event) => {
+  connectServerEvent("rpc.persistent", (event) => {
     const data = (event.data ?? {}) as { sessionID?: string | null; directory?: string }
     if (typeof data.sessionID === "string") {
       const target = visible.get(`s:${data.sessionID}`)
@@ -1179,22 +1304,22 @@ export default plugin.defineWindow((ctx) => {
     bump()
     scheduleRefreshAll(0.25)
   }
-  Server.OnEvent("session.status").Connect(onSessionLifecycle)
-  Server.OnEvent("session.execution.").Connect(onSessionLifecycle)
-  Server.OnEvent("session.deleted").Connect(onSessionLifecycle)
-  Server.OnEvent("permission.").Connect(onSessionLifecycle)
-  Server.OnEvent("form.").Connect(onSessionLifecycle)
+  connectServerEvent("session.status", onSessionLifecycle)
+  connectServerEvent("session.execution.", onSessionLifecycle)
+  connectServerEvent("session.deleted", onSessionLifecycle)
+  connectServerEvent("permission.", onSessionLifecycle)
+  connectServerEvent("form.", onSessionLifecycle)
 
-  Server.Connected.Connect((connected) => {
+  safeConnect(Server.Connected, (connected) => {
     if (connected) scheduleRefreshAll(0.1)
   })
 
-  Sessions.Changed.Connect(() => {
+  safeConnect(Sessions.Changed, () => {
     bump()
   })
 
   // Re-render plugin UI when the OpenCode interface language changes.
-  I18n.Changed.Connect(() => {
+  safeConnect(I18n.Changed, () => {
     refreshToolbar()
     bump()
     scheduleDeferredRefresh()
@@ -1202,7 +1327,7 @@ export default plugin.defineWindow((ctx) => {
 
   // A popover belongs to the chat it was opened in. Switching chats closes it instead of
   // showing one session's limits over another.
-  Sessions.RoutedChanged.Connect(() => {
+  safeConnect(Sessions.RoutedChanged, () => {
     Popover.Close()
     usageTarget = null
     bump()

@@ -3,6 +3,7 @@
 
 import { afterEach, describe, expect, it } from "vitest"
 import plugin from "../index.ts"
+import { flush } from "./harness.ts"
 
 const DIRECTORY = "C:\\workspace\\demo"
 
@@ -31,7 +32,10 @@ afterEach(async () => {
   while (cleanups.length > 0) await cleanups.pop()!()
 })
 
-async function setupPlugin(options: Record<string, unknown> = {}): Promise<PluginTestHarness> {
+async function setupPlugin(
+  options: Record<string, unknown> = {},
+  customize?: (ctx: any) => void,
+): Promise<PluginTestHarness> {
   const store = new Map<string, unknown>()
   const hooks = new Map<string, (...args: any[]) => any>()
   const permissionHooks = new Map<string, (...args: any[]) => any>()
@@ -64,8 +68,8 @@ async function setupPlugin(options: Record<string, unknown> = {}): Promise<Plugi
       synthetic: async (input: SyntheticCall) => {
         syntheticCalls.push({ ...input })
       },
-      interrupt: async (sessionID: string) => {
-        interrupts.push(sessionID)
+      interrupt: async (input: string | { sessionID?: string }) => {
+        interrupts.push(typeof input === "string" ? input : (input?.sessionID ?? ""))
       },
       get: async (input?: { sessionID?: string }) => ({
         cost: 0,
@@ -106,6 +110,7 @@ async function setupPlugin(options: Record<string, unknown> = {}): Promise<Plugi
     },
   }
 
+  customize?.(ctx)
   const dispose = await plugin.setup(ctx as any)
   const cleanup = async () => {
     if (typeof dispose === "function") await dispose()
@@ -246,6 +251,190 @@ describe("plugin wiring", () => {
     expect(usage.providers[0].providerID).toBe("openai")
     expect(usage.providers[0].name).toBe("OpenAI")
     expect(usage.providers[0].windows[0]).toMatchObject({ id: "requests", percent: 75 })
+  })
+
+  it("propagates a 429 rate-limit response into the provider stop limit", async () => {
+    const h = await setupPlugin({ maxProviderPercent: 0 }, (ctx) => {
+      const originalGet = ctx.session.get
+      ctx.session.get = async (input?: { sessionID?: string }) => ({
+        ...(await originalGet(input)),
+        model: { id: "claude-test", providerID: "anthropic" },
+      })
+    })
+    const sessionID = "ses_rate_limit"
+    await h.rpc.toggle({ sessionID: null, directory: DIRECTORY })
+    await h.hooks.get("prompt")!({ sessionID, prompt: { text: "Run the long job" } })
+    const httpResponse = h.hooks.get("http.response")!
+    await httpResponse({
+      sessionID,
+      agent: "build",
+      model: { id: "claude-test", providerID: "anthropic" },
+      kind: "primary",
+      request: new Request("https://api.anthropic.com/v1/messages"),
+      response: new Response("{}", { status: 429, headers: { "retry-after": "60" } }),
+    })
+    const state = await h.rpc.state({ sessionID, directory: DIRECTORY })
+    expect(state.phase).toBe("blocked")
+    expect(state.stopReason).toMatch(/rate limit/i)
+    expect(h.interrupts).toContain(sessionID)
+    const usage = await h.rpc.usage({ sessionID: null, directory: DIRECTORY, refresh: false })
+    expect(usage.providers?.[0]?.windows[0]).toMatchObject({ id: "rate-limit", limited: true })
+  })
+
+  it("starts with missing optional services, hooks and a throwing storage", async () => {
+    const h = await setupPlugin({}, (ctx) => {
+      delete ctx.integration
+      delete ctx.permission
+      delete ctx.event
+      ctx.options = undefined
+      ctx.storage = {
+        get: async () => {
+          throw new Error("storage.get removed")
+        },
+        set: async () => {
+          throw new Error("storage.set removed")
+        },
+        remove: async () => {
+          throw new Error("storage.remove removed")
+        },
+        scan: async () => {
+          throw new Error("storage.scan removed")
+        },
+      }
+      const originalHook = ctx.session.hook
+      ctx.session.hook = async (name: string, handler: (...args: any[]) => any) => {
+        if (name === "http.response" || name === "experimental.idle") {
+          throw new Error(`unsupported hook: ${name}`)
+        }
+        return originalHook(name, handler)
+      }
+    })
+    expect(h.hooks.has("prompt")).toBe(true)
+    expect(h.hooks.has("context")).toBe(true)
+    expect(h.hooks.has("http.response")).toBe(false)
+    expect(h.hooks.has("experimental.idle")).toBe(false)
+    expect([...h.permissionHooks.keys()]).toEqual([])
+    expect(h.tools.map((tool) => tool.name)).toEqual(["persistent"])
+
+    const sessionID = "ses_degraded"
+    await h.rpc.toggle({ sessionID: null, directory: DIRECTORY })
+    await h.hooks.get("prompt")!({ sessionID, prompt: { text: "Finish offline" } })
+    const state = await h.rpc.state({ sessionID, directory: DIRECTORY })
+    expect(state.phase).toBe("running")
+    expect(state.goal).toBe("Finish offline")
+  })
+
+  it("loads even when RPC, tools, session hooks and event APIs are absent", async () => {
+    const h = await setupPlugin({}, (ctx) => {
+      delete ctx.rpc
+      delete ctx.tool
+      delete ctx.session
+      delete ctx.event
+      delete ctx.permission
+      delete ctx.integration
+    })
+    expect(h.tools).toEqual([])
+    expect(Object.keys(h.rpc)).toEqual([])
+    expect(typeof h.cleanup).toBe("function")
+  })
+
+  it("ignores malformed hook payloads instead of crashing", async () => {
+    const h = await setupPlugin()
+    await expect(Promise.resolve(h.hooks.get("prompt")!({}))).resolves.toBeUndefined()
+    await expect(Promise.resolve(h.hooks.get("context")!({}))).resolves.toBeUndefined()
+    await expect(Promise.resolve(h.hooks.get("http.response")!({}))).resolves.toBeUndefined()
+    await expect(Promise.resolve(h.hooks.get("experimental.idle")!({}))).resolves.toBeUndefined()
+    await expect(
+      Promise.resolve(
+        h.permissionHooks.get("evaluate")!({
+          sessionID: undefined,
+          action: undefined,
+          effect: undefined,
+        }),
+      ),
+    ).resolves.toBeUndefined()
+  })
+
+  it("falls back to session events for idle continuation when the experimental idle hook is missing", async () => {
+    let pushEvent: (event: any) => void = () => {}
+    const h = await setupPlugin({}, (ctx) => {
+      const originalHook = ctx.session.hook
+      ctx.session.hook = async (name: string, handler: (...args: any[]) => any) => {
+        if (name === "experimental.idle") throw new Error("idle hook removed")
+        return originalHook(name, handler)
+      }
+      const queue: any[] = []
+      let wake: (() => void) | null = null
+      pushEvent = (event) => {
+        queue.push(event)
+        wake?.()
+        wake = null
+      }
+      ctx.event.subscribe = async function* (options: any) {
+        if (options?.types) throw new Error("typed subscription unsupported")
+        while (!options?.signal?.aborted) {
+          if (queue.length > 0) {
+            yield queue.shift()
+            continue
+          }
+          await new Promise<void>((resolve) => {
+            wake = resolve
+            options?.signal?.addEventListener("abort", () => resolve(), { once: true })
+          })
+        }
+      }
+    })
+
+    const sessionID = "ses_event_idle"
+    await h.rpc.toggle({ sessionID: null, directory: DIRECTORY })
+    await h.hooks.get("prompt")!({ sessionID, prompt: { text: "Keep going" } })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    pushEvent({ type: "session.status", data: { sessionID, status: { type: "idle" } } })
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    await flush()
+    expect(h.syntheticCalls).toHaveLength(1)
+    expect(h.syntheticCalls[0]?.text).toMatch(/Persistent mode/i)
+  })
+
+  it("deduplicates fallback idle signals from the same turn", async () => {
+    let pushEvent: (event: any) => void = () => {}
+    const h = await setupPlugin({}, (ctx) => {
+      const originalHook = ctx.session.hook
+      ctx.session.hook = async (name: string, handler: (...args: any[]) => any) => {
+        if (name === "experimental.idle") throw new Error("idle hook removed")
+        return originalHook(name, handler)
+      }
+      const queue: any[] = []
+      let wake: (() => void) | null = null
+      pushEvent = (event) => {
+        queue.push(event)
+        wake?.()
+        wake = null
+      }
+      ctx.event.subscribe = async function* (options: any) {
+        while (!options?.signal?.aborted) {
+          if (queue.length > 0) {
+            yield queue.shift()
+            continue
+          }
+          await new Promise<void>((resolve) => {
+            wake = resolve
+            options?.signal?.addEventListener("abort", () => resolve(), { once: true })
+          })
+        }
+      }
+    })
+
+    const sessionID = "ses_event_dedupe"
+    await h.rpc.toggle({ sessionID: null, directory: DIRECTORY })
+    await h.hooks.get("prompt")!({ sessionID, prompt: { text: "Keep going" } })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    pushEvent({ type: "session.execution.succeeded", data: { sessionID } })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    pushEvent({ type: "session.status", data: { sessionID, status: { type: "idle" } } })
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    await flush()
+    expect(h.syntheticCalls).toHaveLength(1)
   })
 
   it("auto-approves external folder access only for running persistent sessions when enabled", async () => {

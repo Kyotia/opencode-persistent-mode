@@ -90,6 +90,133 @@ function readDefaults(options: unknown): Partial<Limits> {
   return result
 }
 
+function isRecord(value: unknown): value is Record<string, any> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function cloneValue<T>(value: T): T {
+  try {
+    return structuredClone(value)
+  } catch {
+    return value
+  }
+}
+
+/**
+ * Keeps the plugin usable even if a future OpenCode changes or removes a storage method:
+ * reads and writes fall back to an in-memory map, and broken calls never throw into hooks.
+ */
+function safeStorage(raw: unknown): StorageLike {
+  const source = isRecord(raw) ? raw : {}
+  const memory = new Map<string, unknown>()
+  return {
+    async get(key: string): Promise<unknown> {
+      try {
+        if (typeof source.get === "function") {
+          const value = await source.get(key)
+          if (value !== undefined) return value
+        }
+      } catch {
+        // Fall back to the in-memory copy.
+      }
+      return cloneValue(memory.get(key))
+    },
+    async set(key: string, value: unknown): Promise<void> {
+      memory.set(key, cloneValue(value))
+      try {
+        if (typeof source.set === "function") await source.set(key, value)
+      } catch {
+        // The in-memory copy keeps the current process working.
+      }
+    },
+    async remove(key: string): Promise<void> {
+      memory.delete(key)
+      try {
+        if (typeof source.remove === "function") await source.remove(key)
+      } catch {
+        // Ignore and keep going with the in-memory copy removed.
+      }
+    },
+    async scan(options: { prefix: string; after?: string; limit?: number }): Promise<{
+      entries: ReadonlyArray<{ key: string; value: unknown }>
+      next?: string
+    }> {
+      const entries: Array<{ key: string; value: unknown }> = []
+      const seen = new Set<string>()
+      try {
+        if (typeof source.scan === "function") {
+          const result = await source.scan(options)
+          if (isRecord(result) && Array.isArray(result.entries)) {
+            for (const entry of result.entries) {
+              if (!isRecord(entry) || typeof entry.key !== "string" || !entry.key.startsWith(options.prefix)) continue
+              if (seen.has(entry.key)) continue
+              seen.add(entry.key)
+              entries.push({ key: entry.key, value: entry.value })
+            }
+          }
+        }
+      } catch {
+        // Fall through and serve the in-memory entries.
+      }
+      for (const [key, value] of memory) {
+        if (!key.startsWith(options.prefix) || seen.has(key)) continue
+        seen.add(key)
+        entries.push({ key, value: cloneValue(value) })
+      }
+      entries.sort((a, b) => a.key.localeCompare(b.key))
+      return { entries }
+    },
+  }
+}
+
+/** Accepts both provider/model objects and common alternative field spellings. */
+function extractModel(raw: unknown): { providerID: string; modelID: string } | undefined {
+  if (!isRecord(raw)) return undefined
+  const providerID = raw.providerID ?? raw.providerId ?? raw.provider
+  const modelID = raw.id ?? raw.modelID ?? raw.modelId
+  if (typeof providerID === "string" && providerID.trim() && typeof modelID === "string" && modelID.trim()) {
+    return { providerID: providerID.trim(), modelID: modelID.trim() }
+  }
+  return undefined
+}
+
+/** Reads a numeric cost from the current or future session shapes. */
+function extractCost(raw: unknown): number | undefined {
+  if (!isRecord(raw)) return undefined
+  const candidates = [raw.cost, raw.totalCost, isRecord(raw.usage) ? raw.usage.cost : undefined]
+  for (const value of candidates) {
+    if (typeof value === "number" && Number.isFinite(value)) return value
+  }
+  return undefined
+}
+
+/** Normalizes Fetch Headers, plain objects and case-insensitive maps. */
+function headerReader(raw: unknown): { get(name: string): string | null } {
+  if (isRecord(raw) && typeof raw.get === "function") {
+    return {
+      get(name: string) {
+        try {
+          const value = raw.get(name)
+          return value === undefined || value === null ? null : String(value)
+        } catch {
+          return null
+        }
+      },
+    }
+  }
+  const map = new Map<string, string>()
+  if (isRecord(raw)) {
+    for (const [key, value] of Object.entries(raw)) {
+      if (typeof value === "string") map.set(key.toLowerCase(), value)
+    }
+  }
+  return {
+    get(name: string) {
+      return map.get(name.toLowerCase()) ?? null
+    },
+  }
+}
+
 export default Plugin.define({
   id: "persistent-mode",
   async setup(ctx) {
@@ -97,22 +224,79 @@ export default Plugin.define({
     const registrations: Array<{ dispose(): Promise<void> }> = []
     const busySessions = new Set<string>()
     let emitChange: ((event: ChangedEvent) => void) | null = null
+    const pluginOptions = isRecord(ctx.options) ? ctx.options : {}
+    const pluginDirectory =
+      typeof ctx.location?.directory === "string"
+        ? ctx.location.directory
+        : typeof (ctx as any).directory === "string"
+          ? (ctx as any).directory
+          : ""
+
+    const logWarning = (message: string, error: unknown) => {
+      try {
+        console.warn(`[persistent-mode] ${message}:`, error)
+      } catch {
+        // Logging must never break the host.
+      }
+    }
+
+    const addRegistration = (registration: unknown): boolean => {
+      if (typeof registration === "function") {
+        registrations.push({
+          dispose: async () => {
+            await registration()
+          },
+        })
+        return true
+      }
+      if (isRecord(registration) && typeof registration.dispose === "function") {
+        registrations.push(registration as unknown as { dispose(): Promise<void> })
+        return true
+      }
+      return false
+    }
+
+    const registerOptional = async (label: string, fn: () => Promise<unknown>): Promise<boolean> => {
+      try {
+        const registration = await fn()
+        const added = addRegistration(registration)
+        if (!added) logWarning(`${label} unavailable`, new Error("host returned no registration"))
+        return added
+      } catch (error) {
+        logWarning(`${label} unavailable`, error)
+        return false
+      }
+    }
 
     const resolveConsole = async () => {
-      const connection = await ctx.integration.connection.active("opencode")
-      if (!connection) return null
-      const credential = await ctx.integration.connection.resolve(connection)
-      if (!credential || credential.type === "external") return null
-      const workspaceID = credential.metadata?.orgID
-      if (typeof workspaceID !== "string" || !workspaceID) return null
-      const rawServer =
-        typeof credential.metadata?.server === "string" ? credential.metadata.server : "https://opencode.ai/console"
-      const server = rawServer
-        .replace(/^https:\/\/console\.opencode\.ai(?=\/|$)/, "https://opencode.ai/console")
-        .replace(/\/+$/, "")
-      const origin = new URL(server).origin
-      const token = credential.type === "oauth" ? credential.access : credential.key
-      return { token, workspaceID, server, origin }
+      try {
+        const connectionApi = ctx.integration?.connection
+        if (
+          !connectionApi ||
+          typeof connectionApi.active !== "function" ||
+          typeof connectionApi.resolve !== "function"
+        ) {
+          return null
+        }
+        const connection = await connectionApi.active("opencode")
+        if (!connection) return null
+        const credential = await connectionApi.resolve(connection)
+        if (!credential || credential.type === "external") return null
+        const metadata = isRecord(credential.metadata) ? credential.metadata : {}
+        const workspaceID = metadata.orgID ?? metadata.orgId ?? metadata.workspaceID ?? metadata.workspaceId
+        if (typeof workspaceID !== "string" || !workspaceID) return null
+        const rawServer =
+          typeof metadata.server === "string" && metadata.server ? metadata.server : "https://opencode.ai/console"
+        const server = rawServer
+          .replace(/^https:\/\/console\.opencode\.ai(?=\/|$)/, "https://opencode.ai/console")
+          .replace(/\/+$/, "")
+        const origin = new URL(server).origin
+        const token = credential.type === "oauth" ? credential.access : credential.key
+        if (typeof token !== "string" || !token) return null
+        return { token, workspaceID, server, origin }
+      } catch {
+        return null
+      }
     }
 
     // Reads the OpenCode Go allowance with the same public methods OpenCode itself uses:
@@ -284,6 +468,7 @@ export default Plugin.define({
 
     const runtime: RuntimeLike = {
       synthetic: async (input) => {
+        if (typeof ctx.session?.synthetic !== "function") throw new Error("ctx.session.synthetic is unavailable")
         await ctx.session.synthetic({
           sessionID: input.sessionID,
           id: messageID(input.id),
@@ -293,12 +478,13 @@ export default Plugin.define({
         })
       },
       interrupt: async (sessionID) => {
+        if (typeof ctx.session?.interrupt !== "function") return
         await ctx.session.interrupt({ sessionID, resume: false })
       },
       cost: async (sessionID) => {
         try {
-          const session = await ctx.session.get({ sessionID })
-          return typeof session.cost === "number" && Number.isFinite(session.cost) ? session.cost : undefined
+          if (typeof ctx.session?.get !== "function") return undefined
+          return extractCost(await ctx.session.get({ sessionID }))
         } catch {
           return undefined
         }
@@ -306,11 +492,10 @@ export default Plugin.define({
       isBusy: (sessionID) => busySessions.has(sessionID),
       sessionModel: async (sessionID) => {
         try {
+          if (typeof ctx.session?.get !== "function") return undefined
           const session = await ctx.session.get({ sessionID })
-          const model = (session as { model?: { id?: unknown; providerID?: unknown } }).model
-          if (model && typeof model.providerID === "string" && typeof model.id === "string") {
-            return { providerID: model.providerID, modelID: model.id }
-          }
+          const model = extractModel((session as { model?: unknown } | undefined)?.model)
+          if (model) return model
         } catch {
           // The session may not exist anymore or may not have a model yet.
         }
@@ -318,7 +503,13 @@ export default Plugin.define({
       },
       lastUserPrompt: async (sessionID) => {
         try {
-          const messages = await ctx.session.context({ sessionID })
+          if (typeof ctx.session?.context !== "function") return undefined
+          const rawMessages: unknown = await ctx.session.context({ sessionID })
+          const messages = Array.isArray(rawMessages)
+            ? rawMessages
+            : isRecord(rawMessages) && Array.isArray(rawMessages.messages)
+              ? rawMessages.messages
+              : []
           for (let i = messages.length - 1; i >= 0; i--) {
             const message = messages[i] as { type?: string; text?: unknown }
             if (message?.type === "user" && typeof message.text === "string" && message.text.trim()) {
@@ -333,15 +524,14 @@ export default Plugin.define({
     }
 
     const recoveryDelayMs =
-      typeof ctx.options.recoveryDelayMs === "number" && ctx.options.recoveryDelayMs >= 0
-        ? ctx.options.recoveryDelayMs
+      typeof pluginOptions.recoveryDelayMs === "number" && pluginOptions.recoveryDelayMs >= 0
+        ? pluginOptions.recoveryDelayMs
         : undefined
 
-    const pluginOptions = ctx.options as Record<string, unknown>
     const engine = new PersistentEngine({
-      storage: ctx.storage as unknown as StorageLike,
+      storage: safeStorage(ctx.storage),
       runtime,
-      defaults: readDefaults(ctx.options),
+      defaults: readDefaults(pluginOptions),
       autoApproveExternal: pluginOptions.autoApproveExternal === true,
       recoveryDelayMs,
       usage: readGoUsage,
@@ -349,13 +539,13 @@ export default Plugin.define({
       emit: (event) => emitChange?.(event),
     })
 
-    const rpc = await ctx.rpc.register(PersistentRpc, {
-      state: async (input) => {
+    const rpcHandlers = {
+      state: async (input: unknown) => {
         const value = (input ?? {}) as { sessionID?: string | null; directory?: string }
         return engine.describe({ sessionID: value.sessionID ?? null, directory: value.directory ?? "" })
       },
       list: async () => ({ sessions: engine.activeSessions() }),
-      toggle: async (input) => {
+      toggle: async (input: unknown) => {
         const value = (input ?? {}) as { sessionID?: string | null; directory?: string; busy?: boolean }
         return engine.toggleArm({
           sessionID: value.sessionID ?? null,
@@ -363,19 +553,20 @@ export default Plugin.define({
           busy: value.busy === true,
         })
       },
-      disable: async (input) => engine.disable((input as { sessionID: string }).sessionID),
-      setLimits: async (input) => {
-        const value = input as { sessionID: string; limits?: Partial<Limits> }
-        return engine.setLimits({ sessionID: value.sessionID, limits: value.limits ?? {} })
+      disable: async (input: unknown) =>
+        engine.disable((input as { sessionID?: string } | null)?.sessionID ?? ""),
+      setLimits: async (input: unknown) => {
+        const value = (input ?? {}) as { sessionID?: string; limits?: Partial<Limits> }
+        return engine.setLimits({ sessionID: value.sessionID ?? "", limits: value.limits ?? {} })
       },
-      usage: async (input) => {
+      usage: async (input: unknown) => {
         const value = (input ?? {}) as { sessionID?: string | null; directory?: string; refresh?: boolean }
         return engine.usageStatus(
           { sessionID: value.sessionID ?? null, directory: value.directory ?? "" },
           value.refresh === true,
         )
       },
-      setThresholds: async (input) => {
+      setThresholds: async (input: unknown) => {
         const value = (input ?? {}) as {
           sessionID?: string | null
           directory?: string
@@ -387,78 +578,131 @@ export default Plugin.define({
           limits: value.limits ?? {},
         })
       },
-      setAutoApproveExternal: async (input) => {
+      setAutoApproveExternal: async (input: unknown) => {
         const value = (input ?? {}) as { enabled?: boolean }
         const autoApproveExternal = await engine.setAutoApproveExternal(value.enabled === true)
         return { autoApproveExternal }
       },
+    }
+    let rpc: { events?: { emit?: (...args: any[]) => any } } | null = null
+    await registerOptional("RPC", async () => {
+      if (!ctx.rpc || typeof ctx.rpc.register !== "function") throw new Error("ctx.rpc.register is unavailable")
+      rpc = (await ctx.rpc.register(PersistentRpc, rpcHandlers as any)) as typeof rpc
+      return rpc
     })
-    registrations.push(rpc)
     emitChange = (event) => {
-      void rpc.events.emit("changed", { sessionID: event.sessionID, directory: event.directory }).catch(() => {})
+      try {
+        const pending = rpc?.events?.emit?.("changed", { sessionID: event.sessionID, directory: event.directory })
+        if (pending && typeof pending.catch === "function") void pending.catch(() => {})
+      } catch {
+        // UI notifications are best-effort.
+      }
     }
 
-    const toolRegistration = await ctx.tool.transform((editor) => {
-      editor.add({
-        name: "persistent",
-        description:
-          "Manage the active Persistent mode goal. Record the plan and progress, and before ending a turn call this with rest, wait or done. Not needed outside Persistent mode.",
-        input: TOOL_INPUT_SCHEMA as any,
-        execute: async (input, context) => {
-          const result = await engine.onTool({ ...(input as ToolInput), sessionID: context.sessionID })
-          return { content: result.content }
-        },
+    const toolDefinition = {
+      name: "persistent",
+      description:
+        "Manage the active Persistent mode goal. Record the plan and progress, and before ending a turn call this with rest, wait or done. Not needed outside Persistent mode.",
+      input: TOOL_INPUT_SCHEMA as any,
+      execute: async (input: unknown, context: { sessionID?: string }) => {
+        if (!context?.sessionID) return { content: "Persistent mode is not active for this session. Nothing was recorded." }
+        const result = await engine.onTool({ ...(input as ToolInput), sessionID: context.sessionID })
+        return { content: result.content }
+      },
+    }
+    await registerOptional("persistent tool", async () => {
+      if (typeof ctx.tool?.transform === "function") {
+        return ctx.tool.transform((editor) => {
+          editor.add(toolDefinition)
+        })
+      }
+      const toolApi = ctx.tool as unknown as { register?: (tool: typeof toolDefinition) => unknown } | undefined
+      if (typeof toolApi?.register === "function") return toolApi.register(toolDefinition)
+      throw new Error("tool API is unavailable")
+    })
+
+    await registerOptional("prompt hook", async () => {
+      if (typeof ctx.session?.hook !== "function") throw new Error("ctx.session.hook is unavailable")
+      return ctx.session.hook("prompt", async (event: any) => {
+        try {
+          if (!isRecord(event) || typeof event.sessionID !== "string" || !event.sessionID) return
+          const prompt = isRecord(event.prompt) ? event.prompt : {}
+          const text = typeof prompt.text === "string" ? prompt.text : ""
+          if (!text.trim()) return
+          idleFallbackHandled.delete(event.sessionID)
+          await engine.onPrompt({ sessionID: event.sessionID, text, directory: pluginDirectory })
+        } catch (error) {
+          logWarning("prompt hook failed", error)
+        }
       })
     })
-    registrations.push(toolRegistration)
 
-    registrations.push(
-      await ctx.session.hook("prompt", async (event) => {
-        await engine.onPrompt({
-          sessionID: event.sessionID,
-          text: event.prompt.text,
-          directory: ctx.location.directory,
-        })
-      }),
-    )
-
-    registrations.push(
-      await ctx.session.hook("context", (event) => {
-        // Track the concrete model a session is using so Console per-model budgets and
-        // per-provider checks apply to the right provider while the turn is running.
-        const model = event.model as { id?: unknown; providerID?: unknown } | undefined
-        if (model && typeof model.providerID === "string" && typeof model.id === "string") {
-          engine.noteModel(event.sessionID, { providerID: model.providerID, modelID: model.id })
+    await registerOptional("context hook", async () => {
+      if (typeof ctx.session?.hook !== "function") throw new Error("ctx.session.hook is unavailable")
+      return ctx.session.hook("context", (event: any) => {
+        try {
+          if (!isRecord(event) || typeof event.sessionID !== "string" || !event.sessionID) return
+          // Track the concrete model a session is using so Console per-model budgets and
+          // per-provider checks apply to the right provider while the turn is running.
+          const model = extractModel(event.model)
+          if (model) engine.noteModel(event.sessionID, model)
+          const context = engine.buildContext(event.sessionID)
+          if (!context) {
+            if (isRecord(event.tools) && "persistent" in event.tools) delete event.tools.persistent
+            return
+          }
+          if (Array.isArray(event.system)) event.system.push({ type: "text", text: context })
+        } catch (error) {
+          logWarning("context hook failed", error)
         }
-        const context = engine.buildContext(event.sessionID)
-        if (!context) {
-          if (event.tools && "persistent" in event.tools) delete event.tools.persistent
-          return
-        }
-        event.system.push({ type: "text", text: context })
-      }),
-    )
+      })
+    })
 
-    registrations.push(
-      await ctx.session.hook("experimental.idle", async (event) => {
-        await engine.onIdle({ sessionID: event.sessionID })
-      }),
-    )
+    let idleHookAvailable = false
+    await registerOptional("idle hook", async () => {
+      if (typeof ctx.session?.hook !== "function") throw new Error("ctx.session.hook is unavailable")
+      return ctx.session.hook("experimental.idle", async (event: any) => {
+        try {
+          if (isRecord(event) && typeof event.sessionID === "string" && event.sessionID) {
+            await engine.onIdle({ sessionID: event.sessionID })
+          }
+        } catch (error) {
+          logWarning("idle hook failed", error)
+        }
+      })
+    }).then((ok) => {
+      idleHookAvailable = ok
+    })
 
     // Auto-detect provider limits from standard rate-limit response headers
-    // (OpenAI-compatible x-ratelimit-*, Anthropic unified 5h/7d, generic x-ratelimit-*).
-    registrations.push(
-      await ctx.session.hook("http.response", async (event) => {
+    // (OpenAI-compatible x-ratelimit-*, Anthropic unified 5h/7d, generic x-ratelimit-*)
+    // and from HTTP 429 rate-limit responses.
+    await registerOptional("http.response hook", async () => {
+      if (typeof ctx.session?.hook !== "function") throw new Error("ctx.session.hook is unavailable")
+      return ctx.session.hook("http.response", async (event: any) => {
         try {
+          if (!isRecord(event) || !isRecord(event.model)) return
+          const model = extractModel(event.model)
+          const providerID =
+            model?.providerID ??
+            (typeof event.model.providerID === "string"
+              ? event.model.providerID
+              : typeof event.model.providerId === "string"
+                ? event.model.providerId
+                : "")
+          if (!providerID) return
+          const response = isRecord(event.response) ? event.response : undefined
+          const status = typeof response?.status === "number" ? response.status : undefined
           await engine.noteProviderUsage({
-            providerID: event.model.providerID,
-            headers: event.response.headers,
+            providerID,
+            headers: headerReader(response?.headers),
+            status,
           })
         } catch {
           // Usage detection must never interfere with the model response.
         }
-      }),
-    )
+      })
+    })
 
     // Opt-in auto-approval for "other folders" requests while Persistent mode is running.
     // Only upgrades `ask` to `allow` for external_directory; explicit deny rules and all
@@ -471,8 +715,9 @@ export default Plugin.define({
         seen.add(current)
         if (engine.shouldAutoApproveExternal(current)) return true
         try {
+          if (typeof ctx.session?.get !== "function") break
           const session = await ctx.session.get({ sessionID: current })
-          const parent = (session as { parentID?: unknown }).parentID
+          const parent = isRecord(session) ? session.parentID : undefined
           current = typeof parent === "string" && parent ? parent : undefined
         } catch {
           break
@@ -481,15 +726,34 @@ export default Plugin.define({
       return false
     }
 
-    registrations.push(
-      await ctx.permission.hook("evaluate", async (event) => {
-        if (event.action !== "external_directory" || event.effect !== "ask") return
-        if (!(await isPersistentSession(event.sessionID))) return
-        event.effect = "allow"
-      }),
-    )
+    if (typeof ctx.permission?.hook === "function") {
+      await registerOptional("permission hook", async () => {
+        const hook = ctx.permission.hook.bind(ctx.permission)
+        return hook("evaluate", async (event: any) => {
+          try {
+            if (
+              !isRecord(event) ||
+              event.action !== "external_directory" ||
+              event.effect !== "ask" ||
+              typeof event.sessionID !== "string" ||
+              !event.sessionID
+            ) {
+              return
+            }
+            if (!(await isPersistentSession(event.sessionID))) return
+            event.effect = "allow"
+          } catch (error) {
+            logWarning("permission hook failed", error)
+          }
+        })
+      })
+    }
 
-    await engine.restore()
+    try {
+      await engine.restore()
+    } catch (error) {
+      logWarning("state restore failed", error)
+    }
 
     // Server-side guard for long turns and allowance thresholds while the user is away.
     const monitor = setInterval(() => {
@@ -499,74 +763,141 @@ export default Plugin.define({
     }, 30_000)
     monitor.unref?.()
 
+    const fallbackIdleTimers = new Map<string, ReturnType<typeof setTimeout>>()
+    const idleFallbackHandled = new Set<string>()
+    const cancelIdleFallback = (sessionID: string) => {
+      const timer = fallbackIdleTimers.get(sessionID)
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        fallbackIdleTimers.delete(sessionID)
+      }
+    }
+    const scheduleIdleFallback = (sessionID: string) => {
+      if (
+        idleHookAvailable ||
+        abort.signal.aborted ||
+        fallbackIdleTimers.has(sessionID) ||
+        idleFallbackHandled.has(sessionID)
+      ) {
+        return
+      }
+      const timer = setTimeout(() => {
+        fallbackIdleTimers.delete(sessionID)
+        if (abort.signal.aborted) return
+        idleFallbackHandled.add(sessionID)
+        void engine.onIdle({ sessionID }).catch((error) => logWarning("idle fallback failed", error))
+      }, 0)
+      timer.unref?.()
+      fallbackIdleTimers.set(sessionID, timer)
+    }
+
+    const handleEvent = async (event: unknown) => {
+      if (!isRecord(event) || typeof event.type !== "string") return
+      const data = isRecord(event.data) ? event.data : {}
+      const sessionID = typeof data.sessionID === "string" && data.sessionID ? data.sessionID : undefined
+      if (!sessionID) return
+
+      if (event.type === "session.execution.started") {
+        busySessions.add(sessionID)
+        cancelIdleFallback(sessionID)
+        idleFallbackHandled.delete(sessionID)
+        return
+      }
+      if (event.type === "session.execution.succeeded") {
+        busySessions.delete(sessionID)
+        scheduleIdleFallback(sessionID)
+        return
+      }
+      if (event.type === "session.status") {
+        const status = isRecord(data.status) ? data.status : undefined
+        const type = typeof status?.type === "string" ? status.type : ""
+        if (type === "busy" || type === "retry") {
+          busySessions.add(sessionID)
+          cancelIdleFallback(sessionID)
+          idleFallbackHandled.delete(sessionID)
+        } else if (type === "idle") {
+          busySessions.delete(sessionID)
+          scheduleIdleFallback(sessionID)
+        }
+        return
+      }
+      if (event.type === "session.idle" || event.type.endsWith(".idle")) {
+        busySessions.delete(sessionID)
+        scheduleIdleFallback(sessionID)
+        return
+      }
+      if (event.type === "session.model.selected") {
+        const model = extractModel(data.model)
+        if (model) engine.noteModel(sessionID, model)
+        return
+      }
+      if (event.type === "session.execution.failed") {
+        busySessions.delete(sessionID)
+        idleFallbackHandled.delete(sessionID)
+        const error = isRecord(data.error) ? data.error : {}
+        await engine.onFailure({
+          sessionID,
+          error: {
+            type: typeof error.type === "string" ? error.type : "unknown",
+            message: typeof error.message === "string" ? error.message : "Session execution failed",
+            status: typeof error.status === "number" ? error.status : undefined,
+            retryAfterMs: typeof error.retryAfterMs === "number" ? error.retryAfterMs : undefined,
+          },
+        })
+      } else if (event.type === "session.execution.interrupted") {
+        busySessions.delete(sessionID)
+        cancelIdleFallback(sessionID)
+        idleFallbackHandled.delete(sessionID)
+        const reason: InterruptReason =
+          data.reason === "user" ||
+          data.reason === "shutdown" ||
+          data.reason === "superseded" ||
+          data.reason === "inactivity"
+            ? data.reason
+            : "user"
+        await engine.onInterrupted({ sessionID, reason })
+      } else if (event.type === "session.deleted") {
+        busySessions.delete(sessionID)
+        cancelIdleFallback(sessionID)
+        await engine.onDeleted(sessionID)
+      }
+    }
+
+    const eventTypes = [
+      "session.execution.started",
+      "session.execution.succeeded",
+      "session.execution.failed",
+      "session.execution.interrupted",
+      "session.status",
+      "session.idle",
+      "session.model.selected",
+      "session.deleted",
+    ]
+    const subscribeEvents = async (types?: string[]) => {
+      const eventApi = ctx.event
+      if (!eventApi || typeof eventApi.subscribe !== "function") return
+      const options: any = types ? { types, signal: abort.signal } : { signal: abort.signal }
+      for await (const event of eventApi.subscribe(options)) {
+        if (abort.signal.aborted) break
+        try {
+          await handleEvent(event)
+        } catch (error) {
+          logWarning("event handling failed", error)
+        }
+      }
+    }
     void (async () => {
       try {
-        for await (const event of ctx.event.subscribe({
-          types: [
-            "session.execution.started",
-            "session.execution.succeeded",
-            "session.execution.failed",
-            "session.execution.interrupted",
-            "session.status",
-            "session.model.selected",
-            "session.deleted",
-          ],
-          signal: abort.signal,
-        })) {
-          const data = (event.data ?? {}) as Record<string, any>
-          const sessionID = typeof data.sessionID === "string" ? data.sessionID : undefined
-          if (!sessionID) continue
-          if (event.type === "session.execution.started") {
-            busySessions.add(sessionID)
-            continue
-          }
-          if (event.type === "session.execution.succeeded") {
-            busySessions.delete(sessionID)
-            continue
-          }
-          if (event.type === "session.status") {
-            const status = data.status as { type?: string } | undefined
-            if (status?.type === "busy" || status?.type === "retry") busySessions.add(sessionID)
-            else if (status?.type === "idle") busySessions.delete(sessionID)
-            continue
-          }
-          if (event.type === "session.model.selected") {
-            const model = data.model as { providerID?: unknown; id?: unknown } | undefined
-            if (model && typeof model.providerID === "string" && typeof model.id === "string") {
-              engine.noteModel(sessionID, { providerID: model.providerID, modelID: model.id })
-            }
-            continue
-          }
-          if (event.type === "session.execution.failed") {
-            busySessions.delete(sessionID)
-            const error = (data.error ?? {}) as Record<string, any>
-            await engine.onFailure({
-              sessionID,
-              error: {
-                type: typeof error.type === "string" ? error.type : "unknown",
-                message: typeof error.message === "string" ? error.message : "Session execution failed",
-                status: typeof error.status === "number" ? error.status : undefined,
-                retryAfterMs: typeof error.retryAfterMs === "number" ? error.retryAfterMs : undefined,
-              },
-            })
-          } else if (event.type === "session.execution.interrupted") {
-            busySessions.delete(sessionID)
-            const reason: InterruptReason =
-              data.reason === "user" ||
-              data.reason === "shutdown" ||
-              data.reason === "superseded" ||
-              data.reason === "inactivity"
-                ? data.reason
-                : "user"
-            await engine.onInterrupted({ sessionID, reason })
-          } else if (event.type === "session.deleted") {
-            busySessions.delete(sessionID)
-            await engine.onDeleted(sessionID)
-          }
-        }
+        await subscribeEvents(eventTypes)
       } catch (error) {
-        if (!abort.signal.aborted) {
-          console.error("[persistent-mode] event subscription stopped:", error)
+        if (abort.signal.aborted) return
+        logWarning("typed event subscription stopped; retrying with all events", error)
+        try {
+          await subscribeEvents()
+        } catch (fallbackError) {
+          if (!abort.signal.aborted) {
+            console.error("[persistent-mode] event subscription stopped:", fallbackError)
+          }
         }
       }
     })()
@@ -575,6 +906,7 @@ export default Plugin.define({
       clearInterval(monitor)
       emitChange = null
       abort.abort()
+      for (const sessionID of [...fallbackIdleTimers.keys()]) cancelIdleFallback(sessionID)
       engine.dispose()
       for (const registration of registrations.reverse()) {
         try {

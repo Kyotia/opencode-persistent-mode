@@ -32,6 +32,7 @@ describe("parseResetAt", () => {
     expect(parseResetAt("1800000000", now)).toBe(1_800_000_000_000)
     expect(parseResetAt("1800000000123", now)).toBe(1_800_000_000_123)
     expect(parseResetAt("30", now)).toBe(now + 30_000)
+    expect(parseResetAt("Wed, 21 Oct 2015 07:28:00 GMT", now)).toBe(Date.UTC(2015, 9, 21, 7, 28, 0))
     expect(parseResetAt("", now)).toBe(0)
     expect(parseResetAt("not-a-date", now)).toBe(0)
   })
@@ -130,7 +131,18 @@ describe("parseRateLimitHeaders", () => {
         }),
         now,
       ),
-    ).toEqual([{ id: "requests", label: "Requests", percent: 100, resetsAt: 0 }])
+    ).toEqual([{ id: "requests", label: "Requests", percent: 100, resetsAt: 0, limited: true }])
+
+    expect(
+      parseRateLimitHeaders(
+        new Headers({
+          "ratelimit-limit": "100",
+          "ratelimit-remaining": "80",
+          "ratelimit-reset": "30",
+        }),
+        now,
+      ),
+    ).toEqual([{ id: "limit", label: "Limit", percent: 20, resetsAt: now + 30_000 }])
 
     expect(parseRateLimitHeaders(new Headers({ "x-ratelimit-limit-requests": "nope" }), now)).toEqual([])
     expect(parseRateLimitHeaders(new Headers(), now)).toEqual([])
@@ -163,6 +175,34 @@ describe("engine provider usage snapshots", () => {
     const restored = await second.engine.usageStatus({ sessionID: null, directory: DIR })
     expect(restored.providers?.[0]?.providerID).toBe("openai")
     expect(restored.providers?.[0]?.windows[0]?.percent).toBe(60)
+  })
+
+  it("stores and restores a 429 rate-limit window even without rate-limit headers", async () => {
+    const storage = new MemoryStorage()
+    const clock = new FakeClock()
+    const first = makeHarness({ storage, clock })
+    await first.engine.noteProviderUsage({
+      providerID: "anthropic",
+      headers: new Headers({ "retry-after": "120" }),
+      status: 429,
+      now: clock.now,
+    })
+    const usage = await first.engine.usageStatus({ sessionID: null, directory: DIR })
+    expect(usage.providers?.[0]).toMatchObject({ providerID: "anthropic", name: "Anthropic" })
+    expect(usage.providers?.[0]?.windows).toEqual([
+      {
+        id: "rate-limit",
+        label: "Rate limit",
+        percent: 100,
+        resetsAt: clock.now + 120_000,
+        limited: true,
+      },
+    ])
+
+    const second = makeHarness({ storage, clock })
+    await second.engine.restore()
+    const restored = await second.engine.usageStatus({ sessionID: null, directory: DIR })
+    expect(restored.providers?.[0]?.windows[0]).toMatchObject({ id: "rate-limit", limited: true })
   })
 
   it("skips responses without limit headers and hides OpenCode headers when Go meters are present", async () => {

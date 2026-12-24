@@ -29,6 +29,8 @@ export interface Limits {
   maxMonthlyPercent: number
   /** Stop when any OpenCode Console workspace budget reaches this percent (0 = off). */
   maxBudgetPercent: number
+  /** Stop when any auto-detected provider rate-limit window reaches this percent (0 = off). */
+  maxProviderPercent: number
 }
 
 export const DEFAULT_LIMITS: Limits = {
@@ -42,6 +44,7 @@ export const DEFAULT_LIMITS: Limits = {
   maxWeeklyPercent: 90,
   maxMonthlyPercent: 90,
   maxBudgetPercent: 85,
+  maxProviderPercent: 90,
 }
 
 export const LIMIT_KEYS: ReadonlyArray<keyof Limits> = [
@@ -55,6 +58,15 @@ export const LIMIT_KEYS: ReadonlyArray<keyof Limits> = [
   "maxWeeklyPercent",
   "maxMonthlyPercent",
   "maxBudgetPercent",
+  "maxProviderPercent",
+]
+
+export const PERCENT_LIMIT_KEYS: ReadonlyArray<keyof Limits> = [
+  "maxRollingPercent",
+  "maxWeeklyPercent",
+  "maxMonthlyPercent",
+  "maxBudgetPercent",
+  "maxProviderPercent",
 ]
 
 export interface GoMeter {
@@ -108,6 +120,8 @@ export interface ProviderUsageWindow {
   percent: number
   /** Unix ms timestamp when the window resets, or 0 when unknown. */
   resetsAt: number
+  /** True when the provider explicitly reported a rate limit (HTTP 429 or 100% used). */
+  limited?: boolean
 }
 
 export interface ProviderUsageSnapshot {
@@ -136,8 +150,8 @@ export function normalizeLimits(base: Limits, patch?: Partial<Limits> | null): L
   for (const key of LIMIT_KEYS) {
     const value = patch[key]
     if (typeof value !== "number" || !Number.isFinite(value)) continue
-    const clamped = Math.max(0, key === "maxCostUsd" ? value : Math.floor(value))
-    result[key] = clamped
+    const raw = Math.max(0, key === "maxCostUsd" ? value : Math.floor(value))
+    result[key] = PERCENT_LIMIT_KEYS.includes(key) ? Math.min(100, raw) : raw
   }
   return result
 }

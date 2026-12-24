@@ -101,7 +101,7 @@ export function parseResetAt(raw: string | null | undefined, now = Date.now()): 
   if (!raw) return 0
   const value = raw.trim()
   if (!value) return 0
-  if (/^\d{4}-\d{2}-\d{2}/.test(value)) {
+  if (/^\d{4}-\d{2}-\d{2}/.test(value) || /^[A-Za-z]{3},/.test(value)) {
     const parsed = Date.parse(value)
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
   }
@@ -147,7 +147,14 @@ function rateWindow(
 ): ProviderUsageWindow | undefined {
   const percent = percentUsed(readNumber(headers, limitName), readNumber(headers, remainingName))
   if (percent === undefined) return undefined
-  return { id, label, percent, resetsAt: parseResetAt(headers.get(resetName), now) }
+  const window: ProviderUsageWindow = {
+    id,
+    label,
+    percent,
+    resetsAt: parseResetAt(headers.get(resetName), now),
+  }
+  if (percent >= 100) window.limited = true
+  return window
 }
 
 /**
@@ -155,7 +162,7 @@ function rateWindow(
  * - Anthropic unified subscription windows (5h / 7d utilization + reset);
  * - Anthropic per-window request/token limits;
  * - OpenAI-compatible x-ratelimit-{limit,remaining,reset}-{requests,tokens};
- * - generic x-ratelimit-{limit,remaining,reset}.
+ * - generic x-ratelimit-{limit,remaining,reset} and IETF ratelimit-{limit,remaining,reset}.
  * Returns an empty array when the response carries no usable limit headers.
  */
 export function parseRateLimitHeaders(headers: HeaderReader, now = Date.now()): ProviderUsageWindow[] {
@@ -175,6 +182,7 @@ export function parseRateLimitHeaders(headers: HeaderReader, now = Date.now()): 
       label: "5-hour window",
       percent: fiveHour,
       resetsAt: parseResetAt(headers.get("anthropic-ratelimit-unified-5h-reset"), now),
+      ...(fiveHour >= 100 ? { limited: true } : {}),
     })
   }
   if (weekly !== undefined) {
@@ -183,6 +191,7 @@ export function parseRateLimitHeaders(headers: HeaderReader, now = Date.now()): 
       label: "Week",
       percent: weekly,
       resetsAt: parseResetAt(headers.get("anthropic-ratelimit-unified-7d-reset"), now),
+      ...(weekly >= 100 ? { limited: true } : {}),
     })
   }
 
@@ -196,7 +205,17 @@ export function parseRateLimitHeaders(headers: HeaderReader, now = Date.now()): 
   push(rateWindow(headers, "requests", "Requests", "x-ratelimit-limit-requests", "x-ratelimit-remaining-requests", "x-ratelimit-reset-requests", now))
   push(rateWindow(headers, "tokens", "Tokens", "x-ratelimit-limit-tokens", "x-ratelimit-remaining-tokens", "x-ratelimit-reset-tokens", now))
   push(rateWindow(headers, "limit", "Limit", "x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset", now))
+  // IETF RateLimit headers used by newer APIs.
+  push(rateWindow(headers, "limit", "Limit", "ratelimit-limit", "ratelimit-remaining", "ratelimit-reset", now))
   return windows
+}
+
+/** Returns windows that have not passed their reset timestamp yet. */
+export function activeProviderWindows(
+  windows: ReadonlyArray<ProviderUsageWindow>,
+  now: number,
+): ProviderUsageWindow[] {
+  return windows.filter((window) => !(window.resetsAt > 0 && window.resetsAt <= now))
 }
 
 export function hydrateProviderUsage(raw: unknown): ProviderUsageSnapshot[] {
@@ -218,11 +237,13 @@ export function hydrateProviderUsage(raw: unknown): ProviderUsageSnapshot[] {
           typeof window.resetsAt === "number" && Number.isFinite(window.resetsAt) && window.resetsAt > 0
             ? window.resetsAt
             : 0
+        const percent = clampPercent(window.percent)
         windows.push({
           id: window.id,
           label: window.label,
-          percent: clampPercent(window.percent),
+          percent,
           resetsAt,
+          ...(window.limited === true || percent >= 100 ? { limited: true } : {}),
         })
         if (windows.length >= 8) break
       }

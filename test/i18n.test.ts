@@ -29,6 +29,7 @@ const DYNAMIC_KEYS = [
   "budget.name.priceFrom",
   "provider.window.5h",
   "provider.window.week",
+  "provider.window.rate-limit",
   "provider.window.requests",
   "provider.window.tokens",
   "provider.window.input-tokens",

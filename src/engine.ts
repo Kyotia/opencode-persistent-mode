@@ -35,7 +35,13 @@ import {
   reviewText,
   wakeText,
 } from "./prompt.ts"
-import { hydrateProviderUsage, parseRateLimitHeaders, providerDisplayName } from "./provider-usage.ts"
+import {
+  activeProviderWindows,
+  hydrateProviderUsage,
+  parseRateLimitHeaders,
+  parseResetAt,
+  providerDisplayName,
+} from "./provider-usage.ts"
 
 export interface StorageLike {
   get(key: string): Promise<unknown>
@@ -89,8 +95,8 @@ const PROVIDER_USAGE_KEY = "settings:providerUsage"
 const DEFAULT_USAGE_TTL_MS = 15_000
 const DEFAULT_USAGE_ERROR_TTL_MS = 10_000
 const THRESHOLD_KEYS: ReadonlyArray<
-  "maxRollingPercent" | "maxWeeklyPercent" | "maxMonthlyPercent" | "maxBudgetPercent"
-> = ["maxRollingPercent", "maxWeeklyPercent", "maxMonthlyPercent", "maxBudgetPercent"]
+  "maxRollingPercent" | "maxWeeklyPercent" | "maxMonthlyPercent" | "maxBudgetPercent" | "maxProviderPercent"
+> = ["maxRollingPercent", "maxWeeklyPercent", "maxMonthlyPercent", "maxBudgetPercent", "maxProviderPercent"]
 const DEFAULT_ARM_TTL_MS = 60 * 60_000
 const DEFAULT_RECOVERY_DELAY_MS = 1_500
 const DEFAULT_RETRY_BASE_MS = 5_000
@@ -431,6 +437,7 @@ export class PersistentEngine {
   }
 
   async usageStatus(target: StateTarget, refresh = false): Promise<UsageStatus> {
+    const now = this.now()
     const sessionID = target.sessionID ?? null
     const state = sessionID ? this.states.get(sessionID) : undefined
     const limits = state ? state.limits : this.defaults
@@ -438,6 +445,10 @@ export class PersistentEngine {
     const budgetSnap = this.budgetProvider ? await this.readBudgets(refresh) : { at: 0, value: null }
     const budgets = budgetSnap.value ?? []
     const providers = [...this.providerUsage.values()]
+      .map((provider) => ({
+        ...provider,
+        windows: activeProviderWindows(provider.windows, now).map((window) => ({ ...window })),
+      }))
       .filter((provider) => provider.windows.length > 0 && !(provider.providerID === "opencode" && snapshot.value != null))
       .sort((a, b) => {
         const maxA = Math.max(...a.windows.map((window) => window.percent), 0)
@@ -489,14 +500,24 @@ export class PersistentEngine {
   async noteProviderUsage(input: {
     providerID: string
     headers: { get(name: string): string | null }
+    status?: number
     now?: number
   }): Promise<void> {
     const providerID = input.providerID?.trim()
     if (!providerID) return
     const now = input.now ?? this.now()
     const windows = parseRateLimitHeaders(input.headers, now)
+    if (input.status === 429 && !windows.some((window) => window.id === "rate-limit")) {
+      windows.unshift({
+        id: "rate-limit",
+        label: "Rate limit",
+        percent: 100,
+        resetsAt: parseResetAt(input.headers.get("retry-after"), now),
+        limited: true,
+      })
+    }
     if (windows.length === 0) return
-    return this.serialize(async () => {
+    const changed = await this.serialize(async () => {
       const name = providerDisplayName(providerID)
       const previous = this.providerUsage.get(providerID)
       if (
@@ -509,11 +530,12 @@ export class PersistentEngine {
             window.id === next.id &&
             window.label === next.label &&
             window.percent === next.percent &&
-            window.resetsAt === next.resetsAt
+            window.resetsAt === next.resetsAt &&
+            window.limited === next.limited
           )
         })
       ) {
-        return
+        return false
       }
       this.providerUsage.set(providerID, { providerID, name, windows, updatedAt: now })
       if (this.providerUsage.size > 100) {
@@ -524,7 +546,15 @@ export class PersistentEngine {
       }
       await this.storage.set(PROVIDER_USAGE_KEY, [...this.providerUsage.values()])
       this.emit({ sessionID: null, directory: "" })
+      return true
     })
+    if (changed) {
+      try {
+        await this.enforceBudgets()
+      } catch {
+        // The monitor retries budget enforcement on its next tick.
+      }
+    }
   }
 
   async enforceBudgets(): Promise<void> {
@@ -1399,10 +1429,12 @@ export class PersistentEngine {
     if (limits.maxStalledSteps > 0 && stalled >= limits.maxStalledSteps) {
       return `No progress recorded for ${stalled} continuation steps. Review what is blocking the agent, then toggle Persistent mode off and on.`
     }
+    let goAvailable = false
     if (this.usageProvider) {
       const snapshot = await this.readUsage()
       const usage = snapshot.value
       if (usage) {
+        goAvailable = true
         const windows: Array<{ meter: GoMeter; label: string; limit: number }> = [
           { meter: usage.rolling, label: "5-hour window", limit: limits.maxRollingPercent },
           { meter: usage.weekly, label: "week", limit: limits.maxWeeklyPercent },
@@ -1420,6 +1452,27 @@ export class PersistentEngine {
       }
     }
     const model = await this.modelFor(state.sessionID)
+    if (this.providerUsage.size > 0) {
+      // Only enforce meters for the provider the session is actually using. When the model
+      // is not known yet and there is exactly one detected provider, use it as a safe fallback.
+      const relevantProviders = model
+        ? [...this.providerUsage.values()].filter((provider) => provider.providerID === model.providerID)
+        : this.providerUsage.size === 1
+          ? [...this.providerUsage.values()]
+          : []
+      for (const provider of relevantProviders) {
+        if (provider.providerID === "opencode" && goAvailable) continue
+        for (const window of activeProviderWindows(provider.windows, now)) {
+          const percent = Math.round(Math.max(0, window.percent) * 10) / 10
+          if (window.limited) {
+            return `${provider.name}: ${window.label} rate limit reached (rate-limited, ${percent}%). Reset: ${formatReset(window.resetsAt, now)}.`
+          }
+          if (limits.maxProviderPercent > 0 && window.percent >= limits.maxProviderPercent) {
+            return `${provider.name} provider stop threshold reached (${window.label}: ${percent}% >= ${limits.maxProviderPercent}%). Raise the threshold and toggle ∞ off and on again.`
+          }
+        }
+      }
+    }
     if (this.budgetProvider && limits.maxBudgetPercent > 0) {
       const snapshot = await this.readBudgets()
       for (const budget of snapshot.value ?? []) {
