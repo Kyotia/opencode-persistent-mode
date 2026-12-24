@@ -6,6 +6,8 @@
 
 An OpenCode Desktop plugin that adds an autonomous goal-driven loop: the agent keeps taking verified steps after a turn ends, tracks its goal, plan and progress, can rest without spending tokens, and stops when the goal is done or a limit is reached.
 
+> **Note:** OpenCode already has a built-in persistent mode for ChatGPT models. Persistent Mode (∞) is a community-built analog of that feature that works with **all models and providers** — not only ChatGPT — with shared Go/Console budgets, provider rate-limit detection, local limits, and self-review.
+
 Repository: [github.com/Kyotia/opencode-persistent-mode](https://github.com/Kyotia/opencode-persistent-mode) · Author: [drize (Kyotia)](https://github.com/Kyotia)
 
 ## Screenshots
