@@ -254,7 +254,7 @@ describe("plugin wiring", () => {
   })
 
   it("propagates a 429 rate-limit response into the provider stop limit", async () => {
-    const h = await setupPlugin({ maxProviderPercent: 0 }, (ctx) => {
+    const h = await setupPlugin({}, (ctx) => {
       const originalGet = ctx.session.get
       ctx.session.get = async (input?: { sessionID?: string }) => ({
         ...(await originalGet(input)),

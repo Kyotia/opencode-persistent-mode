@@ -29,8 +29,6 @@ export interface Limits {
   maxMonthlyPercent: number
   /** Stop when any OpenCode Console workspace budget reaches this percent (0 = off). */
   maxBudgetPercent: number
-  /** Stop when any auto-detected provider rate-limit window reaches this percent (0 = off). */
-  maxProviderPercent: number
 }
 
 export const DEFAULT_LIMITS: Limits = {
@@ -44,7 +42,6 @@ export const DEFAULT_LIMITS: Limits = {
   maxWeeklyPercent: 90,
   maxMonthlyPercent: 90,
   maxBudgetPercent: 85,
-  maxProviderPercent: 90,
 }
 
 export const LIMIT_KEYS: ReadonlyArray<keyof Limits> = [
@@ -58,7 +55,6 @@ export const LIMIT_KEYS: ReadonlyArray<keyof Limits> = [
   "maxWeeklyPercent",
   "maxMonthlyPercent",
   "maxBudgetPercent",
-  "maxProviderPercent",
 ]
 
 export const PERCENT_LIMIT_KEYS: ReadonlyArray<keyof Limits> = [
@@ -66,7 +62,6 @@ export const PERCENT_LIMIT_KEYS: ReadonlyArray<keyof Limits> = [
   "maxWeeklyPercent",
   "maxMonthlyPercent",
   "maxBudgetPercent",
-  "maxProviderPercent",
 ]
 
 export interface GoMeter {

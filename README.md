@@ -25,7 +25,7 @@ Composer button — left click toggles Persistent mode, right click opens **Limi
   - **right click** opens **Limits & stop**: OpenCode Go percentages, Console budgets, auto-detected provider rate-limit windows, reset times and stop thresholds.
 - **Language:** the GUI follows OpenCode's interface language (by default the system language). English is the default and fallback for any other language; Russian is shown when OpenCode uses the Russian interface. The plugin ships `locales/en.json` and `locales/ru.json`. Set `locale: "en"` in options to force the panel to English regardless of the OpenCode interface language.
 - The right-click panel includes an **“Auto-approve access to other folders”** switch: while ∞ is active, OpenCode `external_directory` permission requests are allowed automatically for that session and its subagents so the loop is not blocked waiting for a click. Explicit `deny` rules and all other permissions (edit/bash/read, etc.) are unchanged. Off by default.
-- **Universal provider limits (not only OpenCode Go):** the plugin reads model HTTP response headers (`x-ratelimit-*`, `ratelimit-*`, `anthropic-ratelimit-*`, unified 5h/7d) and HTTP 429 responses, shows used/remaining percentage meters, and **enforces stop limits for every detected provider** (`maxProviderPercent`, default 90%). A hard rate limit (HTTP 429 or 100% used) stops even when the provider threshold is disabled; expired windows are ignored after their reset time. Local budgets (steps, time, cost, stalled steps, failures) apply to every provider and work without OpenCode Go. The friendly-name catalog covers 61 providers and plans (OpenAI, Anthropic, Google, OpenRouter, DeepSeek, xAI, Mistral, Groq, GitHub Copilot and more); a provider appears in the panel after its first response carrying such headers or a 429.
+- **Universal provider limits (not only OpenCode Go):** the plugin reads model HTTP response headers (`x-ratelimit-*`, `ratelimit-*`, `anthropic-ratelimit-*`, unified 5h/7d) and HTTP 429 responses, shows used/remaining percentage meters, and **stops the agent when a provider reports a real limit** — HTTP 429 or 100% used. There is no artificial "providers" percentage threshold: a 90% window does not stop the agent by itself; only a hard limit or local/Go/Console limit stops the loop. Expired provider windows are ignored after their reset time. Local budgets (steps, time, cost, stalled steps, failures) apply to every provider and work without OpenCode Go. The friendly-name catalog covers 61 providers and plans (OpenAI, Anthropic, Google, OpenRouter, DeepSeek, xAI, Mistral, Groq, GitHub Copilot and more); a provider appears in the panel after its first response carrying such headers or a 429.
 - Persistent mode applies only to the chat where it was enabled. Enabling it while a turn is already running adopts the current prompt as the goal and steers the Persistent mode instruction into the in-flight turn.
 - Turning the mode off does not interrupt the current reply: it finishes as a normal turn and no auto-continuation runs. Use the composer's stop button to abort the reply itself.
 - The model receives a `## Persistent mode (active)` system prompt (goal, criteria, plan, progress, budget) and the `persistent` tool (`plan`, `progress`, `rest`, `wait`, `done`, `continue`). A plain-text “done” or “ready” in chat does not finish the mode.
@@ -87,8 +87,8 @@ npm run check
   - OpenCode Go percentage meters with reset countdowns;
   - automatically discovered OpenCode Console budgets (when the workspace has them) shown in the same percentage-only style — no provider picker or manual setup;
   - **“Auto-approve access to other folders”** switch — automatically allows `external_directory` requests while ∞ is running (for the session and its subagents); the setting is shared across chats and persists across restarts;
-  - **“Providers · auto-detected”** block — used percentage bars with “remaining N% · resets in …” from used providers' response headers, stop thresholds and hard rate-limit badges;
-  - threshold presets `70% / 80% / 85% / 90% / Off` and a custom four-value prompt (5h, week, month, providers);
+  - **“Providers · auto-detected”** block — used percentage bars with “remaining N% · resets in …” and hard rate-limit badges from used providers' response headers;
+  - threshold presets `70% / 80% / 85% / 90% / Off` and a custom three-value prompt (5h, week, month);
   - step/time/cost/stalled-step/failure budgets stop any provider, even without OpenCode Go or Console connected.
 
 ## Provider limit auto-detection and stopping
@@ -102,7 +102,7 @@ The plugin automatically parses model response headers and HTTP 429 responses an
 
 The friendly-name catalog contains **61 providers and plans**: OpenAI, Anthropic, Claude Agent, Gemini API key, Google AI Ultra plan, Vertex, GitHub Copilot, OpenRouter, DeepSeek, xAI, Mistral, Groq, Cerebras, Together AI, Fireworks AI, Perplexity, Poe, Requesty, SiliconFlow, Synthetic, Venice AI, Vercel AI Gateway, Z.AI, Zhipu AI, Moonshot AI, Kimi For Coding, Alibaba, MiniMax, Nebius, Novita AI, Nvidia, SambaNova, Baseten, Cloudflare, Cohere, Deep Infra, Friendli, Inception, Morph, Upstage, LiteLLM, DevPass (LLM Gateway) and more.
 
-A provider appears in the panel after its first response carrying such headers or a 429. Every detected window is used for **automatic stop limits**: when any non-expired window reaches `maxProviderPercent` (default `90%`), Persistent mode blocks the goal and interrupts the current turn. A hard rate limit (HTTP 429 or 100% used) stops even if `maxProviderPercent` is `0`. Windows past their reset time are ignored. If a provider does not expose headers, it is still covered by local budgets (steps, time, cost, stalled steps, failures) and by OpenCode Console budgets when configured.
+A provider appears in the panel after its first response carrying such headers or a 429. Detected windows are used for **hard-limit stopping**: when a provider reports HTTP 429 or 100% used in an active (non-expired) window, Persistent mode blocks the goal and interrupts the current turn. Because the provider limit was actually reached, the stop does not depend on any percentage threshold. Windows past their reset time are ignored. If a provider does not expose headers, it is still covered by local budgets (steps, time, cost, stalled steps, failures) and by OpenCode Console budgets when configured.
 
 ## Default limits
 
@@ -112,7 +112,6 @@ A provider appears in the panel after its first response carrying such headers o
 | OpenCode Go, weekly | 90% | right-click panel or `maxWeeklyPercent` |
 | OpenCode Go, monthly | 90% | right-click panel or `maxMonthlyPercent` |
 | OpenCode Console budgets | 85% | `maxBudgetPercent` option |
-| Auto-detected provider windows | 90% | right-click panel or `maxProviderPercent` |
 | Auto-continuations | 40 | `maxSteps` in options |
 | Active minutes | 240 | `maxMinutes` in options |
 | Cost per goal | $10 | `maxCostUsd` in options |
@@ -121,7 +120,7 @@ A provider appears in the panel after its first response carrying such headers o
 | Self-review rounds after `done` | 1 | `reviewRounds` in options (`0` disables) |
 | Auto-approve access to other folders | off | right-click panel or `autoApproveExternal` |
 
-`0` disables the corresponding percentage threshold, but a hard rate limit reported by OpenCode Go or a provider (HTTP 429 / 100% used) still stops the agent. When a threshold or hard limit is reached the current turn is interrupted and the state becomes `blocked` with a stop reason. After the limit window resets, raise the threshold (or turn the mode off and on again) and send the task again.
+`0` disables the corresponding percentage threshold, but a hard rate limit reported by OpenCode Go or a provider (HTTP 429 / 100% used) still stops the agent. Provider windows have no configurable percentage threshold: they stop only at an actual hard limit. When a threshold or hard limit is reached the current turn is interrupted and the state becomes `blocked` with a stop reason. After the limit window resets, raise the threshold (or turn the mode off and on again) and send the task again.
 
 ## Defaults via options
 
@@ -143,7 +142,6 @@ Override defaults in `~/.config/opencode/opencode.json`:
         "maxWeeklyPercent": 90,
         "maxMonthlyPercent": 90,
         "maxBudgetPercent": 85,
-        "maxProviderPercent": 90,
         "autoApproveExternal": false,
         "locale": "auto"
       }
@@ -152,7 +150,7 @@ Override defaults in `~/.config/opencode/opencode.json`:
 }
 ```
 
-Thresholds changed from the right-click panel (Go 5h/week/month, provider) are stored in the plugin storage and take precedence over options. The auto-approve switch is stored in plugin storage as well; `autoApproveExternal: true` in options enables it by default until the switch is changed. `locale: "auto"` (default) follows the OpenCode interface language; `locale: "en"` forces the plugin panel to English.
+Go thresholds changed from the right-click panel (5h/week/month) are stored in the plugin storage and take precedence over options. The auto-approve switch is stored in plugin storage as well; `autoApproveExternal: true` in options enables it by default until the switch is changed. `locale: "auto"` (default) follows the OpenCode interface language; `locale: "en"` forces the plugin panel to English.
 
 ## Layout
 
@@ -180,7 +178,7 @@ npm run check
 ```
 
 - `npm run typecheck` checks both the server and GUI TypeScript projects.
-- `npm test` runs 94 tests: state transitions, auto-continuation, Resting, enabling during an active turn, mandatory self-review rounds (`reviewRounds`, including disabling with `0`, multiple rounds and repeat-`done` bypass protection), step/time/cost limits, OpenCode Go thresholds, Console budgets (global and per-model), universal provider stop thresholds and HTTP 429 hard stops without Go, expired-window resets, lowered-threshold immediate stops, external-folder auto-approval (only while ∞ is running, including subagents), rate-limit header parsing (including IETF headers) for 60+ providers and snapshot persistence, restart recovery, failures and backoff, GUI localization catalog parity/placeholder checks (including the embedded English catalog for the `locale` option), compatibility fallbacks (missing services/hooks/storage/RPC, malformed payloads, event idle fallback, idle signal deduplication), plus plugin wiring smoke tests.
+- `npm test` runs 93 tests: state transitions, auto-continuation, Resting, enabling during an active turn, mandatory self-review rounds (`reviewRounds`, including disabling with `0`, multiple rounds and repeat-`done` bypass protection), step/time/cost limits, OpenCode Go thresholds, Console budgets (global and per-model), universal provider hard limits (HTTP 429 / 100% used stop, high-but-not-full windows do not stop, no artificial provider threshold), expired-window resets, provider scoping to the session's current provider, external-folder auto-approval (only while ∞ is running, including subagents), rate-limit header parsing (including IETF headers) for 60+ providers and snapshot persistence, restart recovery, failures and backoff, GUI localization catalog parity/placeholder checks (including the embedded English catalog for the `locale` option), compatibility fallbacks (missing services/hooks/storage/RPC, malformed payloads, event idle fallback, idle signal deduplication), plus plugin wiring smoke tests.
 - Manually verified: toggling ∞, steering on mid-run enable, auto-continuation after a turn ends, and stopping on a Go threshold with transition to `blocked` without auto-continuation.
 
 ## License

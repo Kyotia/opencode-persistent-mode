@@ -81,11 +81,11 @@ const EN_MESSAGES: Readonly<Record<string, string>> = {
   "toast.thresholdReached": "Threshold reached — the agent has stopped.",
   "toast.autoApproveFailed": "Couldn't toggle auto-approve: {{error}}",
   "toast.thresholdsUpdated": "Stop thresholds updated.",
-  "toast.thresholdsInvalid": "Enter four numbers from 0 to 100: 5h, week, month, providers.",
+  "toast.thresholdsInvalid": "Enter three numbers from 0 to 100: 5h, week, month.",
   "toast.toggleFailed": "Couldn't toggle the mode: {{error}}",
   "toast.disableFailed": "Couldn't turn off the mode: {{error}}",
   "dialog.thresholds.title": "Stop thresholds",
-  "dialog.thresholds.body": "Four percentages separated by commas: 5-hour window, week, month, providers. 0 disables a threshold. When reached, the agent stops and the current turn is interrupted.",
+  "dialog.thresholds.body": "Three percentages separated by commas: 5-hour window, week, month. 0 disables a threshold. When reached, the agent stops and the current turn is interrupted.",
   "dialog.thresholds.confirm": "Save",
   "dialog.thresholds.cancel": "Cancel",
   "panel.title": "Limits & stop",
@@ -100,7 +100,7 @@ const EN_MESSAGES: Readonly<Record<string, string>> = {
   "panel.autoApprove.title": "Auto-approve access to other folders",
   "panel.autoApprove.description": "While ∞ is active, OpenCode requests for access to folders outside the project are approved automatically (including subagents). Explicit deny rules and other permissions are unchanged.",
   "panel.thresholds.title": "Stop the agent when usage reaches",
-  "panel.thresholds.summary": "5h — {{rolling}} · week — {{weekly}} · month — {{monthly}} · providers — {{providers}}",
+  "panel.thresholds.summary": "5h — {{rolling}} · week — {{weekly}} · month — {{monthly}}",
   "panel.thresholds.custom": "Customize…",
   "panel.footer": "The check runs on the server before every step and every 30 seconds, even when the OpenCode window is closed. When a threshold or a provider rate limit is reached, the agent stops and the current turn is interrupted. When the limit window resets, raise the threshold and toggle ∞ off and on again.",
   "common.off": "Off",
@@ -493,7 +493,6 @@ export default plugin.defineWindow((ctx) => {
       maxWeeklyPercent: 90,
       maxMonthlyPercent: 90,
       maxBudgetPercent: 85,
-      maxProviderPercent: 90,
     }
   }
 
@@ -698,7 +697,6 @@ export default plugin.defineWindow((ctx) => {
       maxWeeklyPercent?: number
       maxMonthlyPercent?: number
       maxBudgetPercent?: number
-      maxProviderPercent?: number
     },
   ): Promise<void> {
     const previous = cache.get(target.key)?.phase
@@ -756,13 +754,13 @@ export default plugin.defineWindow((ctx) => {
   async function thresholdsAction(target: Target): Promise<void> {
     const limits = usageCache.get(target.key)?.limits ?? cache.get(target.key)?.limits
     const initial = limits
-      ? `${limits.maxRollingPercent}, ${limits.maxWeeklyPercent}, ${limits.maxMonthlyPercent}, ${limits.maxProviderPercent ?? 90}`
-      : "85, 90, 90, 90"
+      ? `${limits.maxRollingPercent}, ${limits.maxWeeklyPercent}, ${limits.maxMonthlyPercent}`
+      : "85, 90, 90"
     const raw = await Dialog.PromptAsync({
       title: t("dialog.thresholds.title"),
       body: t("dialog.thresholds.body"),
       initial,
-      placeholder: "85, 90, 90, 90",
+      placeholder: "85, 90, 90",
       confirmLabel: t("dialog.thresholds.confirm"),
       cancelLabel: t("dialog.thresholds.cancel"),
     })
@@ -773,7 +771,7 @@ export default plugin.defineWindow((ctx) => {
       .filter(Boolean)
       .map((part: string) => Number(part.replace(",", ".")))
     if (
-      (parts.length !== 3 && parts.length !== 4) ||
+      parts.length !== 3 ||
       parts.some((value: number) => !Number.isFinite(value) || value < 0 || value > 100)
     ) {
       toastError(t("toast.thresholdsInvalid"))
@@ -783,7 +781,6 @@ export default plugin.defineWindow((ctx) => {
       maxRollingPercent: parts[0]!,
       maxWeeklyPercent: parts[1]!,
       maxMonthlyPercent: parts[2]!,
-      ...(parts.length === 4 ? { maxProviderPercent: parts[3]! } : {}),
     })
     Toast.Success(t("app.name"), t("toast.thresholdsUpdated"))
   }
@@ -1024,14 +1021,12 @@ export default plugin.defineWindow((ctx) => {
   function providerMeterBlock(
     providerName: string,
     window: ProviderUsageWindow,
-    threshold: number,
     now: number,
   ): UiNode {
     const percent = Math.max(0, Math.min(100, Number.isFinite(window.percent) ? window.percent : 0))
     const remaining = Math.max(0, 100 - percent)
-    const limited = window.limited === true
-    const reached = limited || (threshold > 0 && percent >= threshold)
-    const tone = limited ? "danger" : reached ? "warning" : "accent"
+    const limited = window.limited === true || percent >= 100
+    const tone = limited ? "danger" : "accent"
     const reset =
       window.resetsAt > 0
         ? window.resetsAt > now
@@ -1040,7 +1035,6 @@ export default plugin.defineWindow((ctx) => {
         : ""
     const windowLabelKey = `provider.window.${window.id}`
     const windowLabel = hasMessage(windowLabelKey) ? t(windowLabelKey) : window.label
-    const thresholdText = threshold > 0 ? t("meter.threshold", { percent: threshold }) : t("meter.noThreshold")
     return ui.col({ w: "full", gap: 4 }, [
       ui.row({ w: "full", align: "center", gap: 8 }, [
         ui.text(`${providerName} · ${windowLabel}`, {
@@ -1053,13 +1047,11 @@ export default plugin.defineWindow((ctx) => {
         }),
         ...(limited
           ? [ui.badge({ text: t("badge.limitReached"), variant: "danger" as BadgeVariant })]
-          : reached
-            ? [ui.badge({ text: t("badge.thresholdReached"), variant: "warning" as BadgeVariant })]
-            : []),
+          : []),
         ui.text(formatPercent(percent), {
           size: 14,
           weight: "bold",
-          color: reached ? (limited ? "status-danger" : "status-warning") : "text-strong",
+          color: limited ? "status-danger" : "text-strong",
           tabular: true,
           noWrap: true,
         }),
@@ -1068,16 +1060,11 @@ export default plugin.defineWindow((ctx) => {
       ui.row({ w: "full", gap: 6, wrap: true, align: "center" }, [
         ui.text(t("provider.remaining", { percent: formatPercent(remaining) }), {
           size: 12,
-          color: reached ? (limited ? "status-danger" : "status-warning") : "text-weak",
+          color: limited ? "status-danger" : "text-weak",
         }),
         ...(reset
           ? [ui.text("·", { size: 12, color: "text-weaker" }), ui.text(reset, { size: 12, color: "text-weaker" })]
           : []),
-        ui.text("·", { size: 12, color: "text-weaker" }),
-        ui.text(thresholdText, {
-          size: 12,
-          color: reached ? (limited ? "status-danger" : "status-warning") : "text-weak",
-        }),
       ]),
     ])
   }
@@ -1089,14 +1076,13 @@ export default plugin.defineWindow((ctx) => {
     const state = cache.get(target.key)
     const limits: Pick<
       Limits,
-      "maxRollingPercent" | "maxWeeklyPercent" | "maxMonthlyPercent" | "maxBudgetPercent" | "maxProviderPercent"
+      "maxRollingPercent" | "maxWeeklyPercent" | "maxMonthlyPercent" | "maxBudgetPercent"
     > = usage?.limits ??
       state?.limits ?? {
         maxRollingPercent: 85,
         maxWeeklyPercent: 90,
         maxMonthlyPercent: 90,
         maxBudgetPercent: 85,
-        maxProviderPercent: 90,
       }
     const budgets = usage?.budgets ?? []
     const providers = usage?.providers ?? []
@@ -1182,7 +1168,7 @@ export default plugin.defineWindow((ctx) => {
       for (const provider of providers.slice(0, 6)) {
         const windows = [...provider.windows].sort((a, b) => b.percent - a.percent).slice(0, 2)
         for (const window of windows) {
-          providerNodes.push(providerMeterBlock(provider.name, window, limits?.maxProviderPercent ?? 90, now))
+          providerNodes.push(providerMeterBlock(provider.name, window, now))
         }
       }
       rows.push(ui.col({ w: "full", gap: 10 }, providerNodes))
@@ -1224,7 +1210,6 @@ export default plugin.defineWindow((ctx) => {
     const rollingLimit = limits?.maxRollingPercent ?? 0
     const weeklyLimit = limits?.maxWeeklyPercent ?? 0
     const monthlyLimit = limits?.maxMonthlyPercent ?? 0
-    const providerLimit = limits?.maxProviderPercent ?? 90
     if (limits) {
       const off = t("common.off")
       const thresholdValue = (value: number): string => (value > 0 ? `${value}%` : off)
@@ -1236,7 +1221,6 @@ export default plugin.defineWindow((ctx) => {
               rolling: thresholdValue(rollingLimit),
               weekly: thresholdValue(weeklyLimit),
               monthly: thresholdValue(monthlyLimit),
-              providers: thresholdValue(providerLimit),
             }),
             { size: 13, color: "text-strong" },
           ),
@@ -1248,8 +1232,7 @@ export default plugin.defineWindow((ctx) => {
             const selected =
               rollingLimit === value &&
               weeklyLimit === value &&
-              monthlyLimit === value &&
-              providerLimit === value
+              monthlyLimit === value
             return ui.button({
               text: value === 0 ? off : `${value}%`,
               size: "small",
@@ -1259,7 +1242,6 @@ export default plugin.defineWindow((ctx) => {
                   maxRollingPercent: value,
                   maxWeeklyPercent: value,
                   maxMonthlyPercent: value,
-                  maxProviderPercent: value,
                 }),
               ),
             })

@@ -2,10 +2,10 @@
 
 ## v0.4.0 — 2026-12-24
 
-- **Universal provider limits:** auto-detected provider rate-limit windows (OpenAI-compatible, Anthropic unified/per-window, generic `x-ratelimit-*`, IETF `ratelimit-*`) now stop Persistent mode via `maxProviderPercent` (default 90%) instead of being informational.
-- HTTP 429 responses are recorded as hard rate-limit windows (with `Retry-After` reset time) and stop the agent even when `maxProviderPercent` is 0; 100% used headers also stop as hard limits.
-- Expired provider windows are ignored after their reset time; lowering the provider threshold stops a running goal immediately.
-- Panel shows provider thresholds, hard rate-limit badges and a fourth customizable threshold; presets apply to Go and provider limits; local budgets work for every provider without OpenCode Go.
+- **Universal provider hard limits:** auto-detected provider windows (OpenAI-compatible, Anthropic unified/per-window, generic `x-ratelimit-*`, IETF `ratelimit-*`) stop Persistent mode when the provider actually reports a limit — HTTP 429 or 100% used.
+- No artificial `providers` percentage threshold: high-but-not-full windows do not stop the agent, and the threshold UI returns to the three Go values (5h, week, month).
+- HTTP 429 responses are recorded as hard rate-limit windows with `Retry-After` reset time; 100% used headers also stop as hard limits; expired windows are ignored after reset; limits apply only to the session's current provider.
+- Panel shows hard rate-limit badges on provider meters; local budgets work for every provider without OpenCode Go.
 - **Resilient to OpenCode updates:** missing optional services/hooks/storage/RPC/event APIs are tolerated with safe fallbacks, malformed hook payloads and event errors are isolated, storage errors fall back to memory, event subscription retries without filters, idle continuation falls back to session events and deduplicates signals, and GUI falls back to embedded English and safe service stubs.
 
 ## v0.3.1 — 2026-12-24

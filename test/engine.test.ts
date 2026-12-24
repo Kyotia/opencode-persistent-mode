@@ -990,14 +990,25 @@ describe("universal provider limits", () => {
     maxBudgetPercent: 0,
   }
 
-  it("stops a running turn when an auto-detected provider reaches maxProviderPercent", async () => {
-    const h = makeHarness({ defaults: { ...base, maxProviderPercent: 80 } })
+  it("does not stop on a high provider window until the provider reports a hard limit", async () => {
+    const h = makeHarness({ defaults: base })
     await start(h)
     await h.engine.noteProviderUsage({
       providerID: "openai",
       headers: new Headers({
         "x-ratelimit-limit-requests": "100",
-        "x-ratelimit-remaining-requests": "10",
+        "x-ratelimit-remaining-requests": "8",
+        "x-ratelimit-reset-requests": "5m0s",
+      }),
+      now: h.clock.now,
+    })
+    expect((await h.engine.describe({ sessionID: SESSION, directory: DIR })).phase).toBe("running")
+
+    await h.engine.noteProviderUsage({
+      providerID: "openai",
+      headers: new Headers({
+        "x-ratelimit-limit-requests": "100",
+        "x-ratelimit-remaining-requests": "0",
         "x-ratelimit-reset-requests": "5m0s",
       }),
       now: h.clock.now,
@@ -1006,16 +1017,16 @@ describe("universal provider limits", () => {
     expect(view.phase).toBe("blocked")
     expect(view.stopReason).toMatch(/OpenAI/)
     expect(view.stopReason).toMatch(/Requests/)
-    expect(view.stopReason).toMatch(/90%/)
+    expect(view.stopReason).toMatch(/100%/)
     expect(h.runtime.interruptCalls).toContain(SESSION)
   })
 
-  it("blocks before the next continuation if a provider limit was already crossed", async () => {
-    const h = makeHarness({ defaults: { ...base, maxProviderPercent: 80 } })
+  it("blocks before the next continuation if a provider hard limit was already reported", async () => {
+    const h = makeHarness({ defaults: base })
     await h.engine.noteProviderUsage({
       providerID: "anthropic",
       headers: new Headers({
-        "anthropic-ratelimit-unified-5h-utilization": "0.9",
+        "anthropic-ratelimit-unified-5h-utilization": "1",
         "anthropic-ratelimit-unified-5h-reset": "1h",
       }),
       now: h.clock.now,
@@ -1025,12 +1036,12 @@ describe("universal provider limits", () => {
     const view = await h.engine.describe({ sessionID: SESSION, directory: DIR })
     expect(view.phase).toBe("blocked")
     expect(view.stopReason).toMatch(/Anthropic/)
-    expect(view.stopReason).toMatch(/90%/)
+    expect(view.stopReason).toMatch(/rate-limited|100%|rate limit/i)
     expect(h.runtime.syntheticCalls).toHaveLength(0)
   })
 
-  it("stops on a 429 rate-limit response even when the provider threshold is disabled", async () => {
-    const h = makeHarness({ defaults: { ...base, maxProviderPercent: 0 } })
+  it("stops on a 429 rate-limit response", async () => {
+    const h = makeHarness({ defaults: base })
     await start(h)
     await h.engine.noteProviderUsage({
       providerID: "anthropic",
@@ -1046,12 +1057,12 @@ describe("universal provider limits", () => {
   })
 
   it("ignores expired provider windows after their reset time", async () => {
-    const h = makeHarness({ defaults: { ...base, maxProviderPercent: 80 } })
+    const h = makeHarness({ defaults: base })
     await h.engine.noteProviderUsage({
       providerID: "openai",
       headers: new Headers({
         "x-ratelimit-limit-requests": "100",
-        "x-ratelimit-remaining-requests": "5",
+        "x-ratelimit-remaining-requests": "0",
         "x-ratelimit-reset-requests": "60s",
       }),
       now: h.clock.now,
@@ -1069,14 +1080,14 @@ describe("universal provider limits", () => {
     expect(h.runtime.syntheticCalls).toHaveLength(1)
   })
 
-  it("only applies provider limits to the session's current provider", async () => {
-    const h = makeHarness({ defaults: { ...base, maxProviderPercent: 80 } })
+  it("only applies provider hard limits to the session's current provider", async () => {
+    const h = makeHarness({ defaults: base })
     h.runtime.models.set(SESSION, { providerID: "groq", modelID: "llama-3.3-70b" })
     await h.engine.noteProviderUsage({
       providerID: "openai",
       headers: new Headers({
         "x-ratelimit-limit-requests": "100",
-        "x-ratelimit-remaining-requests": "5",
+        "x-ratelimit-remaining-requests": "0",
         "x-ratelimit-reset-requests": "1h",
       }),
       now: h.clock.now,
@@ -1086,32 +1097,6 @@ describe("universal provider limits", () => {
     const view = await h.engine.describe({ sessionID: SESSION, directory: DIR })
     expect(view.phase).toBe("running")
     expect(h.runtime.syntheticCalls).toHaveLength(1)
-  })
-
-  it("applies a lowered provider threshold immediately to a running goal", async () => {
-    const h = makeHarness({ defaults: { ...base, maxProviderPercent: 90 } })
-    await start(h)
-    await h.engine.noteProviderUsage({
-      providerID: "groq",
-      headers: new Headers({
-        "x-ratelimit-limit-requests": "100",
-        "x-ratelimit-remaining-requests": "30",
-        "x-ratelimit-reset-requests": "1h",
-      }),
-      now: h.clock.now,
-    })
-    expect((await h.engine.describe({ sessionID: SESSION, directory: DIR })).phase).toBe("running")
-
-    const updated = await h.engine.setThresholds({
-      sessionID: SESSION,
-      directory: DIR,
-      limits: { maxProviderPercent: 60 },
-    })
-    expect(updated.usage.limits.maxProviderPercent).toBe(60)
-    const view = await h.engine.describe({ sessionID: SESSION, directory: DIR })
-    expect(view.phase).toBe("blocked")
-    expect(view.stopReason).toMatch(/Groq/)
-    expect(h.runtime.interruptCalls).toContain(SESSION)
   })
 })
 

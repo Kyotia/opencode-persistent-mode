@@ -95,8 +95,8 @@ const PROVIDER_USAGE_KEY = "settings:providerUsage"
 const DEFAULT_USAGE_TTL_MS = 15_000
 const DEFAULT_USAGE_ERROR_TTL_MS = 10_000
 const THRESHOLD_KEYS: ReadonlyArray<
-  "maxRollingPercent" | "maxWeeklyPercent" | "maxMonthlyPercent" | "maxBudgetPercent" | "maxProviderPercent"
-> = ["maxRollingPercent", "maxWeeklyPercent", "maxMonthlyPercent", "maxBudgetPercent", "maxProviderPercent"]
+  "maxRollingPercent" | "maxWeeklyPercent" | "maxMonthlyPercent" | "maxBudgetPercent"
+> = ["maxRollingPercent", "maxWeeklyPercent", "maxMonthlyPercent", "maxBudgetPercent"]
 const DEFAULT_ARM_TTL_MS = 60 * 60_000
 const DEFAULT_RECOVERY_DELAY_MS = 1_500
 const DEFAULT_RETRY_BASE_MS = 5_000
@@ -1463,13 +1463,9 @@ export class PersistentEngine {
       for (const provider of relevantProviders) {
         if (provider.providerID === "opencode" && goAvailable) continue
         for (const window of activeProviderWindows(provider.windows, now)) {
+          if (!window.limited && window.percent < 100) continue
           const percent = Math.round(Math.max(0, window.percent) * 10) / 10
-          if (window.limited) {
-            return `${provider.name}: ${window.label} rate limit reached (rate-limited, ${percent}%). Reset: ${formatReset(window.resetsAt, now)}.`
-          }
-          if (limits.maxProviderPercent > 0 && window.percent >= limits.maxProviderPercent) {
-            return `${provider.name} provider stop threshold reached (${window.label}: ${percent}% >= ${limits.maxProviderPercent}%). Raise the threshold and toggle ∞ off and on again.`
-          }
+          return `${provider.name}: ${window.label} rate limit reached (rate-limited, ${percent}%). Reset: ${formatReset(window.resetsAt, now)}.`
         }
       }
     }
