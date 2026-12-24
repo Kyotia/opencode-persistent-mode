@@ -3,7 +3,7 @@
 # License: Persistent Mode Plugin License (No Paid Resale), see LICENSE.
 id = "persistent-mode"
 name = "Persistent Mode"
-version = "0.3.0"
+version = "0.3.1"
 contract = "1.22"
 entry = "gui/init.ts"
 description = "Autonomous goal-driven Persistent mode (∞) for OpenCode Desktop: one-click toggle, Resting, limits and budgets."

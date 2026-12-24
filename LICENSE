@@ -1,4 +1,4 @@
-Persistent Mode Plugin License (No Paid Resale) v1.1
+Persistent Mode Plugin License (No Paid Resale) v1.2
 
 Copyright (c) 2026 drize (Kyotia) and Persistent Mode contributors
 Repository: https://github.com/Kyotia/opencode-persistent-mode
@@ -21,6 +21,19 @@ subject to the following conditions:
    selling or paid redistribution of the Software itself (or a modified
    version); using the Software as a tool in your own work, including
    commercial work, is allowed. Free distribution is allowed.
+
+3. Forking and republication after 1 month without updates.
+   You may publish a modified version of the Software as a fork (a "Fork")
+   only if the original repository at
+   https://github.com/Kyotia/opencode-persistent-mode has not received any
+   update to the plugin (commit or release) for at least one (1) month before
+   the Fork is first published. Every Fork must be clearly marked as a fork of
+   Persistent Mode (∞) (for example, in its project name, title, and README)
+   and must include a visible link to the original repository in its README
+   and repository description:
+   https://github.com/Kyotia/opencode-persistent-mode
+   This section does not limit private use or local modifications. Paid resale
+   and paid republication remain prohibited by Section 2.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
